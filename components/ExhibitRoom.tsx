@@ -327,7 +327,9 @@ export default function ExhibitRoom({
   const plateFade = useTransform(() => Math.max(0, 1 - zoom.get() * 4));
 
   return (
-    <main className={`fixed inset-0 overflow-hidden bg-ink ${depth && !loupe ? "cursor-grab active:cursor-grabbing" : ""}`}>
+    // overflow-clip, not hidden: a hidden box can still be scrolled by the browser (bringing a focused button into
+    // view), which slid the whole room sideways off the screen. A clipped one never moves.
+    <main className={`fixed inset-0 overflow-clip bg-ink ${depth && !loupe ? "cursor-grab active:cursor-grabbing" : ""}`}>
       <AudioScene music={`/audio/music/${exhibit.slug}.mp3`} />{" "}
       {/* its own piece, looping its slice while the visitor stays */}
       {/* The wing's exhibit room: the same walls, rail and floor as the gallery, one spotlight on the painting. */}

@@ -146,8 +146,14 @@ export function unlock() {
     send.gain.value = ROOM;
     buses.voice.connect(send).connect(room).connect(tone).connect(master);
     roomSend = send;
+    // "Live" follows the engine's actual state, in every browser. (Safari can leave a resume() made before the first
+    // click unanswered, so waiting on its promise alone kept the "Turn on the sound" hint up while sound played.)
+    const c = ctx;
+    c.onstatechange = () => {
+      if (c.state === "running" && !snap.live) emit({ live: true });
+    };
   }
-  if (ctx.state === "suspended" && !document.hidden) ctx.resume().then(() => emit({ live: true }));
+  if (ctx.state !== "running" && !document.hidden) ctx.resume().then(() => emit({ live: true }), () => {}); // also Safari's "interrupted"
   else if (ctx.state === "running" && !snap.live) emit({ live: true });
   applyScene();
   // If the browser refused the music before this (no click yet), start what should already be playing.
