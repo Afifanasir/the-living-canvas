@@ -18,7 +18,7 @@ import CarvedFrame from "@/components/CarvedFrame";
 import Painting, { shown } from "@/components/Painting";
 import SoundToggle from "@/components/SoundToggle";
 import { periods, type Exhibit, type Technique } from "@/content/gallery";
-import { speak, stopVoice, useAudio, voiceTime } from "@/lib/audio";
+import { speak, stopVoice, useAudio, voiceTime, warm } from "@/lib/audio";
 import { cueAt, sentences } from "@/lib/subtitles";
 import { hang, type Hang, type Rect } from "@/lib/hang";
 
@@ -36,6 +36,8 @@ export default function ExhibitRoom({
   for (const s of [prev, next])
     for (const f of ["base", "depth"]) preload(`/exhibits/${s}/${f}.webp`, { as: "image", fetchPriority: "low" });
   preload("/frames/loupe-rail.webp", { as: "image" }); // the magnifying glass's brass rim, ready before it's taken out
+  // The room's voices download while the visitor looks, so a figure speaks the moment it's clicked.
+  useEffect(() => warm(exhibit.hotspots.map((h) => `/exhibits/${exhibit.slug}/vo/${h.id}.mp3`)), [exhibit]);
   // The detective hunt: clues are found one at a time, in order.
   const [found, setFound] = useState(0); // how many clues are solved
   const [reveal, setReveal] = useState<Technique | null>(null); // the clue just found, shown until "next"

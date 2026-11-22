@@ -172,11 +172,13 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
     gl.uniform1i(gl.getUniformLocation(p, "uRail"), 1);
     let railed = false; // until the rail is on the GPU the bezel would draw black, so the lens stays hidden
     const rail = new Image();
+    let railTex: WebGLTexture | null = null;
     rail.onload = () => {
       if (!alive) return;
       railed = true;
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      railTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, railTex);
       for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]])
         gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rail);
@@ -256,6 +258,9 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
     return () => {
       alive = false;
       cancelAnimationFrame(raf); // the context stays: the canvas is reused if this effect runs again
+      // The hi-res scan can be over 100 MB on the graphics card: free it every time the glass is put away.
+      gl.deleteTexture(paint);
+      if (railTex) gl.deleteTexture(railTex);
     };
   }, [dir]);
 

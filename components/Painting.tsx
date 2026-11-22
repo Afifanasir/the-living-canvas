@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useReducedMotion, useSpring, type MotionValue } from "motion/react";
 import Loupe from "@/components/Loupe";
 import type { Exhibit, Technique } from "@/content/gallery";
+import blur from "@/lib/blur.json";
 
 const SPRING = { stiffness: 60, damping: 18, mass: 0.6 };
 const OVERSCAN = 0.965;
@@ -104,12 +105,21 @@ export default function Painting({ exhibit, loupe, speaking, onHotspot, clue, on
     ctx.uniform1i(u("uPaint"), 0);
     ctx.uniform1i(u("uDepth"), 1);
 
+    // If the browser drops this context (GPU memory pressure, too many open), show the flat painting instead of black.
+    const lost = (e: Event) => {
+      e.preventDefault();
+      setGl(false);
+    };
+    c.addEventListener("webglcontextlost", lost);
+
     let alive = true, ready = 0, raf = 0;
+    const textures: WebGLTexture[] = [];
     const load = (src: string, unit: number) => {
       const img = new window.Image();
       img.onload = () => {
         if (!alive) return;
         const t = ctx.createTexture();
+        textures.push(t);
         ctx.activeTexture(ctx.TEXTURE0 + unit);
         ctx.bindTexture(ctx.TEXTURE_2D, t);
         ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA, ctx.RGBA, ctx.UNSIGNED_BYTE, img);
@@ -145,14 +155,26 @@ export default function Painting({ exhibit, loupe, speaking, onHotspot, clue, on
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
+      c.removeEventListener("webglcontextlost", lost);
+      // Free the painting's GPU memory as the room closes; otherwise every room visited stays on the graphics card.
+      textures.forEach((t) => ctx.deleteTexture(t));
+      ctx.deleteBuffer(buf);
+      ctx.deleteProgram(prog);
     };
   }, [dir, mx, my, amount, z, exhibit.ratio]);
 
   return (
     <div className="relative size-full">
       <div className="absolute inset-0 overflow-hidden bg-ink">
+        {/* A tiny blurred copy of the painting (lib/blur.json, inside the page itself): the frame is never empty, even
+            while the painting downloads on a slow connection, or if the download stalls. The painting covers it. */}
+        <div
+          aria-hidden
+          className="absolute inset-0 scale-110 bg-cover bg-center blur-xl"
+          style={{ backgroundImage: `url(${blur[exhibit.slug as keyof typeof blur]})` }}
+        />
         {/* The flat painting underneath: shown while the shader loads, and if WebGL is unavailable. */}
-        <Image src={`${dir}/base.webp`} alt={`${exhibit.title} by ${exhibit.artist}`} fill unoptimized preload className="pointer-events-none select-none" draggable={false} />
+        <Image src={`${dir}/base.webp`} alt={`${exhibit.title} by ${exhibit.artist}`} fill unoptimized preload className="pointer-events-none select-none text-transparent" draggable={false} />
         {gl && <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />}
         {!loupe &&
           !looking &&

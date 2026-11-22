@@ -181,8 +181,9 @@ function Artist({ exhibit: e, frame, rail, active, onEnter }: { exhibit: Exhibit
   const outerBox: Box = [fx - FRAME_PAD.x, fy - FRAME_PAD.y, fw + 2 * FRAME_PAD.x, fh + 2 * FRAME_PAD.y];
   // The frame that lifts off the wall when this artist is clicked (components/FrameFlip.tsx): ready before the click.
   preload(`/rooms/frames/${e.slug}.webp`, { as: "image" });
-  // And the painting itself, so the room it opens into never shows an empty frame while it downloads.
-  for (const f of ["base", "depth"]) preload(`/exhibits/${e.slug}/${f}.webp`, { as: "image", fetchPriority: "low" });
+  // And the painting itself, so the room it opens into is ready: only for the wing on screen (all eight at once is
+  // about 10 MB, which on a slow connection holds up the portraits and rooms the visitor is actually looking at).
+  if (active) for (const f of ["base", "depth"]) preload(`/exhibits/${e.slug}/${f}.webp`, { as: "image", fetchPriority: "low" });
   const enter = () => outer.current && onEnter(e, outer.current, outerBox, frame);
   // The plaque hangs below the frame's carving (which ends 0.046 below the opening in every room), with clear wall
   // above and below it.
@@ -197,7 +198,10 @@ function Artist({ exhibit: e, frame, rail, active, onEnter }: { exhibit: Exhibit
           src={e.portrait}
           alt={e.portraitNote ? `Detail standing in for ${e.artist}` : `Portrait of ${e.artist}`}
           fill
-          sizes="20vw"
+          // Already small WebP files: served as they are (cached; no resizing round trip) and fetched straight away,
+          // so returning to the gallery never shows an empty frame.
+          unoptimized
+          loading="eager"
           className="object-cover brightness-[0.88] transition duration-700 group-focus-within:scale-[1.03] group-focus-within:brightness-105 group-hover:scale-[1.03] group-hover:brightness-105"
         />
         <span aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_100%_70%_at_50%_0%,rgb(255_228_180/0.14),transparent_65%),linear-gradient(to_bottom,transparent_60%,rgb(0_0_0/0.35))] shadow-[inset_0_0_1.2cqw_rgb(0_0_0/0.85),inset_0_0.4cqw_0.8cqw_rgb(0_0_0/0.6)]" />

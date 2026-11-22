@@ -10,6 +10,15 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   outputFileTracingRoot: root,
+  // The paintings, portraits, rooms, voices and music: hosts otherwise send them with max-age=0, so the browser
+  // re-asks the server for every file on every visit (each return to the gallery, each room). Keep them for a day,
+  // and for a month after that show the copy at once while checking for a newer one in the background.
+  async headers() {
+    return ["artists", "audio", "exhibits", "foyer", "frames", "rooms"].map((dir) => ({
+      source: `/${dir}/:path*`,
+      headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=2592000" }],
+    }));
+  },
   turbopack: {
     root,
     rules: {

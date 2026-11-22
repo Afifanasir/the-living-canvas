@@ -60,12 +60,27 @@ const glide = (p: AudioParam, v: number, secs: number) => {
   p.linearRampToValueAtTime(v, now + secs);
 };
 
+// Audio elements made ahead of time by warm(), waiting to be wired into the graph on first play.
+const warmed = new Map<string, HTMLAudioElement>();
+const element = (url: string) => {
+  let el = warmed.get(url);
+  if (!el) {
+    el = new Audio(url);
+    el.preload = "auto"; // starts downloading now
+    warmed.set(url, el);
+  }
+  return el;
+};
+/** Starts downloading these clips now (a room's voices, as soon as the room opens), so a click plays at once. */
+export function warm(urls: string[]) {
+  if (typeof window !== "undefined") urls.forEach(element);
+}
+
 function track(url: string, bus: GainNode, loop: boolean): Track {
   let t = tracks.get(url);
   if (!t) {
-    const el = new Audio(url);
+    const el = element(url);
     el.loop = loop;
-    el.preload = "auto";
     const gain = ctx!.createGain();
     gain.gain.value = 0;
     ctx!.createMediaElementSource(el).connect(gain).connect(bus);
