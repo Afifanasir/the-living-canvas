@@ -11,7 +11,8 @@
     "audio:voices-elevenlabs": "node scripts/voices-elevenlabs.ts",
     "check": "node scripts/check.ts",
     "exhibits:prepare": "node scripts/prepare-exhibits.ts && node scripts/depth-maps.ts",
-    "exhibits:fetch": "python3 -I scripts/fetch-commons.py"
+    "exhibits:fetch": "python3 -I scripts/fetch-commons.py",
+    "build:static": "CF_STATIC=1 next build"
   },
   "dependencies": {
     "motion": "^14.9.1",

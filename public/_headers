@@ -1,0 +1,12 @@
+/artists/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+/audio/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+/exhibits/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+/foyer/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+/frames/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+/rooms/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
