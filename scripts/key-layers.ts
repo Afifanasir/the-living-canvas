@@ -37,11 +37,50 @@ function nearTransparent(alpha: Uint8Array, w: number, h: number, r: number) {
   return out;
 }
 
+// ---- Colour matching -------------------------------------------------------------------------------------------
+// The middle-depth layers were painted later and came out hazier (lifted shadows, less contrast and saturation)
+// than the cherub and side clusters. Each is matched to those three in Lab: the mean and spread of lightness and of
+// both colour axes, measured over solid pixels only.
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const gam = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+const finv = (t: number) => (t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787);
+function toLab(r8: number, g8: number, b8: number): [number, number, number] {
+  const [R, G, B] = [lin(r8 / 255), lin(g8 / 255), lin(b8 / 255)];
+  const x = f((0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047);
+  const y = f(0.2126729 * R + 0.7151522 * G + 0.072175 * B);
+  const z = f((0.0193339 * R + 0.119192 * G + 0.9503041 * B) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function fromLab(L: number, a: number, b: number): [number, number, number] {
+  const fy = (L + 16) / 116;
+  const X = 0.95047 * finv(fy + a / 500), Y = finv(fy), Z = 1.08883 * finv(fy - b / 200);
+  const rgb = [3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z, -0.969266 * X + 1.8760108 * Y + 0.041556 * Z, 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z];
+  return rgb.map((c) => Math.max(0, Math.min(255, Math.round(255 * gam(Math.max(0, c)))))) as [number, number, number];
+}
+type Moments = { n: number; sum: number[]; sq: number[] };
+const moments = (): Moments => ({ n: 0, sum: [0, 0, 0], sq: [0, 0, 0] });
+function addMoments(m: Moments, data: Buffer, w: number, h: number) {
+  for (let p = 0; p < w * h; p++) {
+    if (data[p * 4 + 3] < 230) continue;
+    const lab = toLab(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]);
+    m.n++;
+    for (let c = 0; c < 3; c++) (m.sum[c] += lab[c]), (m.sq[c] += lab[c] ** 2);
+  }
+}
+const meanSd = (m: Moments) => m.sum.map((s, c) => [s / m.n, Math.sqrt(m.sq[c] / m.n - (s / m.n) ** 2)]);
+const reference = moments(); // filled from the three original layers as they are processed
+const MATCH = new Set(["bank", "midleft", "midright"]);
+
 // [name, source, destination]
 const JOBS: [string, string, string][] = [
   ["left", "raw/foyer/layer-left.png", `${OUT}/left.webp`],
   ["right", "raw/foyer/layer-right.png", `${OUT}/right.webp`],
   ["cherub", "raw/foyer/layer-cherub.png", `${OUT}/cherub.webp`],
+  // Middle depth, behind the three above: a low flower bank and two taller flower cascades at the sides.
+  ["bank", "raw/foyer/layer-bank.png", `${OUT}/bank.webp`],
+  ["midleft", "raw/foyer/layer-midleft.png", `${OUT}/midleft.webp`],
+  ["midright", "raw/foyer/layer-midright.png", `${OUT}/midright.webp`],
 ];
 for (const [name, source, dest] of JOBS) {
   const { data, info } = await sharp(source).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -121,6 +160,18 @@ for (const [name, source, dest] of JOBS) {
   const soft = await sharp(solid, { raw: { width: w, height: h, channels: 1 } }).blur(sigma).extractChannel(0).raw().toBuffer();
   for (let p = 0; p < w * h; p++) data[p * 4 + 3] = Math.min(solid[p], soft[p]);
 
+  if (!MATCH.has(name)) addMoments(reference, data, w, h);
+  else {
+    const own = moments();
+    addMoments(own, data, w, h);
+    const [src, ref] = [meanSd(own), meanSd(reference)];
+    for (let p = 0; p < w * h; p++) {
+      if (!data[p * 4 + 3]) continue;
+      const lab = toLab(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]);
+      const out = fromLab(...(lab.map((v, c) => (v - src[c][0]) * (ref[c][1] / src[c][1]) + ref[c][0]) as [number, number, number]));
+      for (let c = 0; c < 3; c++) data[p * 4 + c] = out[c];
+    }
+  }
   await sharp(data, { raw: info }).trim({ threshold: 1 }).webp({ quality: 88, alphaQuality: 100 }).toFile(dest);
   const meta = await sharp(dest).metadata();
   console.log(name, `${meta.width}x${meta.height}`);

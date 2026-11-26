@@ -11,6 +11,7 @@
   --color-parchment: #efe6d2;
   --font-display: var(--font-cinzel), "Trajan Pro", Georgia, serif;
   --font-script: var(--font-pinyon), "Snell Roundhand", cursive;
+  --font-caps: var(--font-playfair-sc), "Playfair Display SC", Georgia, serif;
   --font-serif: var(--font-garamond), Georgia, serif;
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
 }
@@ -105,7 +106,8 @@ body {
 /* Lettering cut into an ivory plaque: dark in the groove, a light catch on its lower edge. */
 .engraved {
   color: #33261a;
-  text-shadow: 0 1px 0 rgb(255 250 236 / 0.6), 0 -1px 0 rgb(0 0 0 / 0.18);
+  /* A faint light catch below and shadow above: reads as cut into the brass without softening the letters. */
+  text-shadow: 0 1px 0 rgb(255 250 236 / 0.38), 0 -1px 0 rgb(0 0 0 / 0.12);
 }
 
 /* A figure's ring, asking to be clicked: it swells gently, and a soft ripple spreads out from it and fades. */
@@ -123,3 +125,26 @@ body {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(5px); }
 }
+
+/* Moving between the two paintings of one wing (components/ExhibitRoom.tsx, walkTo): the browser slides and
+   cross-fades between a picture of each room, a few steps along the same wall. Only the room moves; the rest of the
+   page swaps without a fade. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-old(room),
+::view-transition-new(room) {
+  animation-duration: 0.65s;
+  animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
+  animation-fill-mode: both;
+  mix-blend-mode: normal;
+}
+html[data-walk="next"]::view-transition-old(room) { animation-name: room-leave-left; }
+html[data-walk="next"]::view-transition-new(room) { animation-name: room-arrive-right; }
+html[data-walk="prev"]::view-transition-old(room) { animation-name: room-leave-right; }
+html[data-walk="prev"]::view-transition-new(room) { animation-name: room-arrive-left; }
+@keyframes room-leave-left { to { transform: translateX(-4vw); opacity: 0; } }
+@keyframes room-leave-right { to { transform: translateX(4vw); opacity: 0; } }
+@keyframes room-arrive-right { from { transform: translateX(4vw); opacity: 0; } }
+@keyframes room-arrive-left { from { transform: translateX(-4vw); opacity: 0; } }

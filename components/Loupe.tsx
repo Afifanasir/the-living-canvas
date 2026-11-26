@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Exhibit, Technique } from "@/content/gallery";
+import { overscan, shown as onBox, underneath } from "@/components/Painting";
 
 const pct = (n: number) => `${n * 100}%`;
 
@@ -117,6 +118,7 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
     return () => clearTimeout(t);
   }, [clue]);
   const dir = `/exhibits/${exhibit.slug}`;
+  const ov = overscan(exhibit); // the painting hangs this much enlarged in its frame
 
   useEffect(() => {
     const c = canvas.current!;
@@ -227,10 +229,11 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
       if (a) {
         if (!g) a.style.opacity = "0";
         else {
-          const cx = box.left + (g.x + g.w / 2) * box.width, cy = box.top + (g.y + g.h / 2) * box.height;
+          // The painting hangs slightly enlarged in its box (Painting.tsx), so clue points map through onBox.
+          const cx = box.left + onBox(g.x + g.w / 2, ov) * box.width, cy = box.top + onBox(g.y + g.h / 2, ov) * box.height;
           const ly = pos.y - t.lift;
-          const ex = Math.max(box.left + g.x * box.width - pos.x, 0, pos.x - (box.left + (g.x + g.w) * box.width));
-          const ey = Math.max(box.top + g.y * box.height - ly, 0, ly - (box.top + (g.y + g.h) * box.height));
+          const ex = Math.max(box.left + onBox(g.x, ov) * box.width - pos.x, 0, pos.x - (box.left + onBox(g.x + g.w, ov) * box.width));
+          const ey = Math.max(box.top + onBox(g.y, ov) * box.height - ly, 0, ly - (box.top + onBox(g.y + g.h, ov) * box.height));
           const dist = Math.hypot(ex, ey) / Math.max(box.width, box.height);
           const ang = Math.atan2(cy - ly, cx - pos.x);
           a.style.left = `${pos.x + Math.cos(ang) * (R + 12)}px`;
@@ -247,10 +250,11 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
       const r = area.current!.getBoundingClientRect();
       const most = Math.min(6, Math.max(2.5, natural / r.width || 3));
       const hunted = clueRef.current;
-      const fit = hunted ? (1.5 * R) / Math.max(hunted.w * r.width, hunted.h * r.height) : most;
+      const fit = hunted ? (1.5 * R) / Math.max((hunted.w * r.width) / ov, (hunted.h * r.height) / ov) : most;
       const zoom = Math.min(most, Math.max(1.25, fit));
-      gl.uniform2f(uCenter, (pos.x - r.left) / r.width, (pos.y - r.top) / r.height);
-      gl.uniform2f(uSpan, R / (r.width * zoom), R / (r.height * zoom));
+      // What lies under the glass: the box point mapped back into the painting (it hangs slightly enlarged).
+      gl.uniform2f(uCenter, underneath((pos.x - r.left) / r.width, ov), underneath((pos.y - r.top) / r.height, ov));
+      gl.uniform2f(uSpan, (R * ov) / (r.width * zoom), (R * ov) / (r.height * zoom));
       gl.uniform1f(uPx, 1 / R);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
@@ -262,7 +266,7 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
       gl.deleteTexture(paint);
       if (railTex) gl.deleteTexture(railTex);
     };
-  }, [dir]);
+  }, [dir, ov]);
 
   const move = (e: React.PointerEvent) => {
     const r = area.current!.getBoundingClientRect();
@@ -277,7 +281,7 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
     // Distance from the lens centre to the clue's centre, in lens radii: the clue is found only once it sits in the
     // middle of the glass (within a third of the radius), filling it, not merely somewhere inside the lens.
     const R = canvas.current!.offsetWidth / 2;
-    const dx = (u - (clue.x + clue.w / 2)) * r.width, dy = (v - (clue.y + clue.h / 2)) * r.height;
+    const dx = ((underneath(u, ov) - (clue.x + clue.w / 2)) * r.width) / ov, dy = ((underneath(v, ov) - (clue.y + clue.h / 2)) * r.height) / ov;
     const d = Math.hypot(dx, dy) / R;
     onNear(Math.max(0, 1 - d / 5)); // warmer from five radii away, hottest at the centre
     if (d < 0.33 && region !== clue) {
@@ -300,13 +304,13 @@ export default function Loupe({ exhibit, target: clue, onNear, onFound }: LoupeP
           <span
             aria-hidden
             className="pointer-events-none absolute size-12 -translate-1/2 animate-ping rounded-full bg-[radial-gradient(circle,rgb(255_226_160/0.55),transparent_70%)] [animation-duration:2.6s]"
-            style={{ left: pct(clue.x + clue.w / 2), top: pct(clue.y + clue.h / 2) }}
+            style={{ left: pct(onBox(clue.x + clue.w / 2, ov)), top: pct(onBox(clue.y + clue.h / 2, ov)) }}
           />
         )}
         {region && region === clue && (
           <div
             className="pointer-events-none absolute rounded-sm ring-1 ring-gilt/80 shadow-[0_0_30px_-6px_var(--color-gilt)]"
-            style={{ left: pct(region.x), top: pct(region.y), width: pct(region.w), height: pct(region.h) }}
+            style={{ left: pct(onBox(region.x, ov)), top: pct(onBox(region.y, ov)), width: pct(region.w / ov), height: pct(region.h / ov) }}
           />
         )}
       </div>

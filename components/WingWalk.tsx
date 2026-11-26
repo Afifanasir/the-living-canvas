@@ -1,14 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { preload } from "react-dom";
-import { motion, transform, useTransform, type MotionValue } from "motion/react";
+import { motion, transform, useReducedMotion, useSpring, useTransform, type MotionValue } from "motion/react";
 import { exhibits, periods, type Exhibit, type Period } from "@/content/gallery";
 
-// Each wing is one painted room (public/rooms/<wing>.webp, 16:9): a lit wall panel for the wing's text, two carved
+// Each wing is one painted room (public/rooms/<wing>-v2.webp, 16:9): a lit wall panel for the wing's text, two carved
 // frames for its artists and a plaque under each. Portraits and lettering are laid into the measured spots, so
-// they sit in the room's own light. (The plaques baked into the rooms are covered by taller ones.) Boxes are fractions of the room image: [x, y, w, h] from its top-left.
+// they sit in the room's own light. (The plaques once painted under the frames are painted out: scripts/erase-plaques.py.) Boxes are fractions of the room image: [x, y, w, h] from its top-left.
 export type Box = [number, number, number, number];
 type Room = { panel: Box; frames: [Box, Box]; rail: number };
 const ROOMS: Record<string, Room> = {
@@ -119,7 +119,7 @@ function RoomLayer({ index, active, stop, size, onEnter }: { index: number; acti
     <motion.section className="absolute inset-0" style={{ opacity, visibility, pointerEvents }} aria-label={`Wing ${wing.numeral}: ${wing.name}`}>
       {/* The room covers the screen at 16:9; its contents scale with it (container units), so nothing drifts off its spot. */}
       <motion.div className="absolute top-1/2 left-0 aspect-video w-[max(112vw,177.78dvh)] -translate-y-1/2 [container-type:inline-size]" style={{ x }}>
-        <Image src={`/rooms/${wing.id}.webp`} alt="" fill sizes="(min-aspect-ratio: 16/9) 100vw, 178dvh" priority={index === 0} className="object-cover" />
+        <Image src={`/rooms/${wing.id}-v2.webp`} alt="" fill sizes="(min-aspect-ratio: 16/9) 100vw, 178dvh" priority={index === 0} className="object-cover" />
         <WallPanel wing={wing} box={room.panel} />
         {exhibits.map((e, i) => (
           <Artist key={e.slug} exhibit={e} frame={room.frames[i]} rail={room.rail} active={active} onEnter={onEnter} />
@@ -137,7 +137,7 @@ function WallPanel({ wing, box }: { wing: Period; box: Box }) {
   const long = wing.name.length > 20;
   return (
     <div className="absolute p-[0.75cqw]" style={at(box)}>
-      <div className="engraved relative flex size-full flex-col items-center justify-center [border-image:url(/rooms/plaque.webp)_16_24_fill] [border-style:solid] [border-width:0.62cqw_1.2cqw] px-[0.2cqw] text-center shadow-[0_0.5cqw_1.2cqw_-0.3cqw_rgb(0_0_0/0.8)]">
+      <div className="engraved relative flex size-full flex-col items-center justify-center [border-image:url(/rooms/plaque.webp)_22_24_fill] [border-style:solid] [border-width:0.85cqw_1.2cqw] px-[0.2cqw] text-center shadow-[0_0.5cqw_1.2cqw_-0.3cqw_rgb(0_0_0/0.8)]">
         <p className="font-display text-[0.6cqw] font-semibold tracking-[0.42em] text-[#6b5434] uppercase">Wing {wing.numeral}</p>
         <h2 className={`mt-[0.5cqw] font-display leading-[1.12] font-semibold tracking-[0.08em] text-balance text-[#2e2217] uppercase ${long ? "text-[0.92cqw]" : "text-[1.25cqw]"}`}>{wing.name}</h2>
         <p className="mt-[0.35cqw] font-serif text-[0.74cqw] text-[#5c4a36] italic">{wing.years}</p>
@@ -165,18 +165,21 @@ function Flourish() {
 /** One artist: the portrait set into the room's carved frame, and the plaque below it. */
 function Artist({ exhibit: e, frame, rail, active, onEnter }: { exhibit: Exhibit; frame: Box; rail: number; active: boolean; onEnter: Props["onEnter"] }) {
   const outer = useRef<HTMLButtonElement>(null);
-  // Arriving in a wing, each portrait briefly shows that it is a door, then the wall goes quiet again.
-  const [teach, setTeach] = useState(false);
+  // The portrait sits a little deeper than its frame: it drifts gently against the pointer (only while this wing is
+  // on screen, and not for visitors who prefer reduced motion), enlarged just enough that its edges never show.
+  const reduce = useReducedMotion();
+  const px = useSpring(0, { stiffness: 50, damping: 20 });
+  const py = useSpring(0, { stiffness: 50, damping: 20 });
   useEffect(() => {
-    if (!active) return;
-    const show = setTimeout(() => setTeach(true), 700);
-    const hide = setTimeout(() => setTeach(false), 3700);
-    return () => {
-      clearTimeout(show);
-      clearTimeout(hide);
+    if (!active || reduce) return;
+    const move = (ev: PointerEvent) => {
+      px.set(((ev.clientX / innerWidth) * 2 - 1) * -2.2);
+      py.set(((ev.clientY / innerHeight) * 2 - 1) * -2.2);
     };
-  }, [active]);
-  const on = teach && active;
+    addEventListener("pointermove", move);
+    return () => removeEventListener("pointermove", move);
+  }, [active, reduce, px, py]);
+  const drift = useTransform(() => `translate(${px.get()}%, ${py.get()}%) scale(1.06)`);
   const [fx, fy, fw, fh] = frame;
   const outerBox: Box = [fx - FRAME_PAD.x, fy - FRAME_PAD.y, fw + 2 * FRAME_PAD.x, fh + 2 * FRAME_PAD.y];
   // The frame that lifts off the wall when this artist is clicked (components/FrameFlip.tsx): ready before the click.
@@ -187,37 +190,39 @@ function Artist({ exhibit: e, frame, rail, active, onEnter }: { exhibit: Exhibit
   const enter = () => outer.current && onEnter(e, outer.current, outerBox, frame);
   // The plaque hangs below the frame's carving (which ends 0.046 below the opening in every room), with clear wall
   // above and below it.
-  const plaqueTop = fy + fh + 0.046 + 0.014;
-  const plaqueBox: Box = [fx + fw / 2 - 0.1, plaqueTop, 0.2, Math.min(0.1, rail - 0.014 - plaqueTop)];
+    const plaqueTop = fy + fh + 0.046 + 0.024; // clear wall between the frame's carving and the tag
+  // A small brass name tag, like the ones screwed to real museum frames: well inside the frame's width and just tall
+  // enough for the name and dates, so the portrait stays what the eye goes to. (The rest shows inside the frame on hover.)
+  const plaqueW = 0.72 * (fw + 2 * FRAME_PAD.x);
+  const plaqueBox: Box = [fx + fw / 2 - plaqueW / 2, plaqueTop, plaqueW, Math.min(0.062, rail - 0.008 - plaqueTop)];
 
   return (
     <div className="group pointer-events-none absolute inset-0">
       {/* The portrait, seated behind the frame's lip and lit from the spotlight above. */}
       <div className="absolute overflow-hidden bg-[#140e09]" style={at(frame)}>
-        <Image
-          src={e.portrait}
-          alt={e.portraitNote ? `Detail standing in for ${e.artist}` : `Portrait of ${e.artist}`}
-          fill
-          // Already small WebP files: served as they are (cached; no resizing round trip) and fetched straight away,
-          // so returning to the gallery never shows an empty frame.
-          unoptimized
-          loading="eager"
-          className="object-cover brightness-[0.88] transition duration-700 group-focus-within:scale-[1.03] group-focus-within:brightness-105 group-hover:scale-[1.03] group-hover:brightness-105"
-        />
+        <motion.div className="absolute inset-0" style={{ transform: drift }}>
+          <Image
+            src={e.portrait}
+            alt={e.portraitNote ? `Detail standing in for ${e.artist}` : `Portrait of ${e.artist}`}
+            fill
+            // Already small WebP files: served as they are (cached; no resizing round trip) and fetched straight away,
+            // so returning to the gallery never shows an empty frame.
+            unoptimized
+            loading="eager"
+            className="object-cover brightness-[0.88] transition duration-700 group-focus-within:scale-[1.03] group-focus-within:brightness-105 group-hover:scale-[1.03] group-hover:brightness-105"
+          />
+        </motion.div>
         <span aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_100%_70%_at_50%_0%,rgb(255_228_180/0.14),transparent_65%),linear-gradient(to_bottom,transparent_60%,rgb(0_0_0/0.35))] shadow-[inset_0_0_1.2cqw_rgb(0_0_0/0.85),inset_0_0.4cqw_0.8cqw_rgb(0_0_0/0.6)]" />
-        {/* "Step into Leonardo's world": an arrow in a gilt ring (the universal "go" control) and one line in one face over a warm vignette. Shown briefly on arrival, on hover and keyboard
-            focus, and always on touch screens (they have no hover). */}
+        {/* On hover or keyboard focus (on touch screens, while this wing is in view): the note and the masterpiece rise over
+            the bottom of the portrait, inside the frame, so nothing grows or stacks under it. A soft, eased shade. */}
         <span
           aria-hidden
-          className={`absolute inset-0 flex flex-col items-center justify-end gap-[0.45cqw] bg-[radial-gradient(ellipse_80%_65%_at_50%_100%,rgb(12_8_5/0.72),transparent_75%)] pb-[1.4cqw] transition-opacity duration-500 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${on ? "opacity-100" : "opacity-0"}`}
+          className={`absolute inset-x-0 bottom-0 flex translate-y-[0.4cqw] flex-col items-center bg-[linear-gradient(to_bottom,rgb(14_10_7/0)_0%,rgb(14_10_7/0.04)_14%,rgb(14_10_7/0.12)_28%,rgb(14_10_7/0.24)_42%,rgb(14_10_7/0.36)_56%,rgb(14_10_7/0.46)_70%,rgb(14_10_7/0.53)_85%,rgb(14_10_7/0.56)_100%)] px-[0.9cqw] pt-[3.2cqw] pb-[1cqw] text-center opacity-0 transition duration-500 ease-out group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 ${active ? "[@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100" : ""}`}
         >
-          <span className="grid size-[2.6cqw] place-items-center rounded-full border border-gilt/90 bg-[rgb(14_9_6/0.55)] text-[#f3d58a] shadow-[0_0_1.2cqw_rgb(201_164_92/0.45),inset_0_0_0.6cqw_rgb(201_164_92/0.25)] backdrop-blur-[2px]">
-            <svg viewBox="0 0 24 24" className="size-[1.25cqw]" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M5 12h13.5M13.5 7l5 5-5 5" />
-            </svg>
-          </span>
-          <span className="max-w-[90%] text-center font-display text-[0.54cqw] leading-[1.5] font-semibold tracking-[0.2em] text-balance text-[#f3e3bd] uppercase [text-shadow:0_1px_6px_rgb(0_0_0/0.9)]">
-            Step into {e.known}&rsquo;s world
+          <span className="max-w-[94%] font-serif text-[0.62cqw] leading-[1.25] text-balance text-[#f6ead0] [text-shadow:0_1px_3px_rgb(0_0_0/0.85),0_0_12px_rgb(0_0_0/0.6)]">{e.artistBlurb}</span>
+          <span className="mt-[0.4cqw] font-display text-[0.46cqw] leading-[1.3] font-semibold tracking-[0.2em] text-[#e2c27a] uppercase [text-shadow:0_1px_3px_rgb(0_0_0/0.85)]">The masterpiece</span>
+          <span className="font-serif text-[0.66cqw] leading-[1.2] text-[#f6ead0] italic [text-shadow:0_1px_3px_rgb(0_0_0/0.85),0_0_12px_rgb(0_0_0/0.6)]">
+            {e.title}, {e.year}
           </span>
         </span>
       </div>
@@ -226,26 +231,22 @@ function Artist({ exhibit: e, frame, rail, active, onEnter }: { exhibit: Exhibit
       <button ref={outer} onClick={enter} aria-label={`Enter ${e.title} by ${e.artist}`} className="pointer-events-auto absolute cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gilt" style={at(outerBox)} />
 
       {/* The brass plaque (the room's own plaque artwork, stretched by its edges so the screws and rim stay true),
-          engraved with the artist, a short note and the painting. Information first; clicking it also enters. */}
+          engraved with the artist and their dates. Information first; clicking it also enters. */}
       <button
         onClick={enter}
         tabIndex={-1}
         aria-hidden
-        className="pointer-events-auto absolute cursor-pointer [border-image:url(/rooms/plaque.webp)_16_24_fill] [border-style:solid] [border-width:0.62cqw_1.2cqw] shadow-[0_0.5cqw_1cqw_-0.3cqw_rgb(0_0_0/0.7)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gilt"
+        className="pointer-events-auto absolute cursor-pointer [border-image:url(/rooms/plaque.webp)_16_24_fill] [border-style:solid] [border-width:0.55cqw_1.1cqw] shadow-[0_0.5cqw_1cqw_-0.3cqw_rgb(0_0_0/0.7)] [filter:sepia(0.35)_saturate(0.9)_brightness(0.8)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gilt"
         style={at(plaqueBox)}
       >
-        <span className="engraved absolute inset-x-[-0.3cqw] inset-y-[-0.3cqw] flex flex-col items-center justify-center text-center">
-          <span className="font-display text-[0.76cqw] leading-[1.15] font-semibold tracking-[0.14em] uppercase">{e.artist}</span>
-          <span className="font-serif text-[0.56cqw] leading-[1.15] text-[#5c4a36]">{e.artistLife.replace(", ", " · ")}</span>
-          <span className="mt-[0.12cqw] line-clamp-2 font-serif text-[0.62cqw] leading-[1.18] text-pretty text-[#3f3123]">{e.artistBlurb}</span>
-          {/* The painting this artist's door leads to, named as such (with room to breathe after the note). */}
-          <span className="mt-[0.34cqw] font-serif text-[0.68cqw] leading-[1.15]">
-            <span className="font-display text-[0.5cqw] font-semibold tracking-[0.2em] text-[#7a5a2e] uppercase not-italic">The masterpiece</span>
-            <span className="text-[#7a5a2e]"> · </span>
-            <span className="italic">
-              {e.title}, {e.year}
-            </span>
+        <span className="engraved absolute inset-0 flex flex-col items-center justify-center px-[0.6cqw] py-[0.2cqw] text-center *:shrink-0">
+          <span className="font-display text-[0.7cqw] leading-[1.08] font-semibold tracking-[0.14em] text-[#2c241b] whitespace-nowrap uppercase">
+            {/* The full name, unless it is too long for the label (Michelangelo Buonarroti: then the name he is known by). */}
+            {e.artist.length > 20 ? e.known : e.artist}
           </span>
+          {/* A fine engraved rule between the name and the rest. */}
+          <span aria-hidden className="my-[0.14cqw] h-px w-[34%] bg-[linear-gradient(to_right,transparent,rgb(74_62_46/0.5),transparent)]" />
+          <span className="font-serif text-[0.55cqw] leading-[1.12] whitespace-nowrap text-[#4a4034]">{e.artistLife.replace(", ", " · ")}</span>
         </span>
       </button>
     </div>

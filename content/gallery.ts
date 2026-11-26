@@ -37,6 +37,8 @@ export type Exhibit = {
   /** The room's music, credited at the foot of the room: the piece, and who plays it in this recording. */
   soundtrack: { piece: string; players?: string };
   ratio: number; // width / height of the painting
+  /** How enlarged the painting hangs in its frame, to hide its scan's rough or unpainted border (default 0.965). */
+  trim?: number;
   hotspots: Hotspot[];
   techniques: Technique[];
 };
@@ -94,13 +96,14 @@ export const periods: Period[] = [
 export const exhibits: Exhibit[] = [
   {
     slug: "davinci-last-supper",
+    trim: 0.95,
     period: "renaissance",
     artist: "Leonardo da Vinci",
     known: "Leonardo",
     artistLife: "Italian, 1452–1519",
     artistNote:
       "Painter, engineer and anatomist, Leonardo studied faces the way others studied scripture. He painted The Last Supper straight onto a refectory wall with an experimental technique that began flaking in his own lifetime.",
-    artistBlurb: "Painter, engineer and anatomist, who studied faces the way others studied scripture.",
+    artistBlurb: "Painter, engineer and anatomist of the human face.",
     portrait: "/artists/davinci.webp",
     title: "The Last Supper",
     year: "1495–1498",
@@ -136,13 +139,14 @@ export const exhibits: Exhibit[] = [
   },
   {
     slug: "michelangelo-creation-of-adam",
+    trim: 0.94,
     period: "renaissance",
     artist: "Michelangelo Buonarroti",
     known: "Michelangelo",
     artistLife: "Italian, 1475–1564",
     artistNote:
       "Sculptor first, painter by papal order. Michelangelo spent four years on scaffolding under the Sistine Chapel vault, painting more than three hundred figures, and dissected corpses to understand the bodies he carved and painted.",
-    artistBlurb: "A sculptor first and a painter by papal order, he spent four years on the Sistine vault.",
+    artistBlurb: "A sculptor who gave four years to the Sistine vault.",
     portrait: "/artists/michelangelo.webp",
     title: "The Creation of Adam",
     year: "c. 1511–1512",
@@ -178,13 +182,14 @@ export const exhibits: Exhibit[] = [
   },
   {
     slug: "rembrandt-night-watch",
+    trim: 0.9,
     period: "baroque",
     artist: "Rembrandt van Rijn",
     known: "Rembrandt",
     artistLife: "Dutch, 1606–1669",
     artistNote:
       "The great storyteller of the Dutch Golden Age, Rembrandt painted light the way others painted objects. He made a fortune from portraits of Amsterdam's merchants, then lost it, and painted himself unflinchingly as he aged.",
-    artistBlurb: "The master of light and shadow, who painted Amsterdam's merchants, then himself, unflinchingly.",
+    artistBlurb: "Master of light and shadow, and of himself.",
     portrait: "/artists/rembrandt.webp",
     title: "The Night Watch",
     year: "1642",
@@ -226,7 +231,7 @@ export const exhibits: Exhibit[] = [
     artistLife: "Dutch, 1632–1675",
     artistNote:
       "Vermeer worked slowly in Delft, finishing perhaps two paintings a year and leaving fewer than forty. He died in debt and was nearly forgotten for two centuries. No certain portrait of him survives.",
-    artistBlurb: "A slow, quiet painter of Delft interiors, who left fewer than forty pictures and died in debt.",
+    artistBlurb: "Quiet Delft interiors; fewer than forty paintings.",
     portrait: "/artists/vermeer.webp",
     portraitNote: "No authenticated portrait of Vermeer survives; the one shown is a likeness often circulated as his.",
     title: "Girl with a Pearl Earring",
@@ -269,7 +274,7 @@ export const exhibits: Exhibit[] = [
     artistLife: "Spanish, 1746–1828",
     artistNote:
       "First painter to the Spanish court, then, deaf and disillusioned, a recluse who covered the walls of his farmhouse with nightmares. Saturn was painted straight onto his dining-room wall, never meant to be seen.",
-    artistBlurb: "Court painter turned deaf recluse, who covered the walls of his farmhouse with nightmares.",
+    artistBlurb: "Court painter turned deaf recluse of nightmares.",
     portrait: "/artists/goya.webp",
     title: "Saturn Devouring His Son",
     year: "c. 1819–1823",
@@ -311,7 +316,7 @@ export const exhibits: Exhibit[] = [
     artistLife: "French, 1798–1863",
     artistNote:
       "The leader of French Romanticism, Delacroix favoured colour and movement over the cool line of the classical academy. He did not fight in the July Revolution of 1830, but wrote that he would at least paint for his country.",
-    artistBlurb: "The leader of French Romanticism, who chose colour, movement and passion over cool, classical line.",
+    artistBlurb: "Leader of French Romanticism: colour over line.",
     portrait: "/artists/delacroix.webp",
     title: "Liberty Leading the People",
     year: "1830",
@@ -347,13 +352,14 @@ export const exhibits: Exhibit[] = [
   },
   {
     slug: "vangogh-starry-night",
+    trim: 0.94,
     period: "expressionism",
     artist: "Vincent van Gogh",
     known: "Van Gogh",
     artistLife: "Dutch, 1853–1890",
     artistNote:
       "Van Gogh painted for barely a decade and sold almost nothing. He painted The Starry Night from memory, in daylight, while a voluntary patient at the asylum of Saint-Rémy, after watching the sky from his barred window.",
-    artistBlurb: "He painted for barely ten years and sold almost nothing; now he is the world's most loved painter.",
+    artistBlurb: "Ten years of painting; sold almost nothing.",
     portrait: "/artists/vangogh.webp",
     title: "The Starry Night",
     year: "1889",
@@ -389,13 +395,14 @@ export const exhibits: Exhibit[] = [
   },
   {
     slug: "munch-scream",
+    trim: 0.93,
     period: "expressionism",
     artist: "Edvard Munch",
     known: "Munch",
     artistLife: "Norwegian, 1863–1944",
     artistNote:
       "Munch lost his mother and his sister to tuberculosis as a child and painted sickness, love, jealousy and dread for the rest of his life. He called his series of these paintings The Frieze of Life.",
-    artistBlurb: "A Norwegian painter of love, sickness and dread, who turned private anguish into modern icons.",
+    artistBlurb: "Love, sickness and dread, made into modern icons.",
     portrait: "/artists/munch.webp",
     title: "The Scream",
     year: "1893",

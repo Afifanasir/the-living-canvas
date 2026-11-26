@@ -11,7 +11,11 @@ const SPRING = { stiffness: 60, damping: 18, mass: 0.6 };
 const OVERSCAN = 0.965;
 /** Where a point of the painting appears while the parallax overscan enlarges it (the voice dots follow it). */
 /** Where a point of the painting is drawn (the parallax view overscans slightly). */
-export const shown = (n: number) => 0.5 + (n - 0.5) / OVERSCAN;
+export const shown = (n: number, ov = OVERSCAN) => 0.5 + (n - 0.5) / ov;
+/** The other way: which point of the painting is under a point of its box (fractions of the box). */
+export const underneath = (s: number, ov = OVERSCAN) => 0.5 + (s - 0.5) * ov;
+/** How enlarged a painting hangs in its frame: enough to hide its scan's rough border (Exhibit.trim). */
+export const overscan = (e: Exhibit) => e.trim ?? OVERSCAN;
 const pct = (n: number) => `${n * 100}%`;
 
 // Depth parallax ("3D photo"): every pixel is shifted by its own depth from public/exhibits/<slug>/depth.webp
@@ -84,84 +88,107 @@ export default function Painting({ exhibit, loupe, speaking, onHotspot, clue, on
   const z = zoom ?? still;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [gl, setGl] = useState(true); // false: WebGL unavailable, show the flat painting
-
   useEffect(() => {
-    const c = canvas.current!;
-    const ctx = c.getContext("webgl", { premultipliedAlpha: false, antialias: false });
-    const prog = ctx && program(ctx);
-    if (!ctx || !prog) return setGl(false);
-    ctx.useProgram(prog);
-    const buf = ctx.createBuffer();
-    ctx.bindBuffer(ctx.ARRAY_BUFFER, buf);
-    ctx.bufferData(ctx.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), ctx.STATIC_DRAW);
-    const loc = ctx.getAttribLocation(prog, "a");
-    ctx.enableVertexAttribArray(loc);
-    ctx.vertexAttribPointer(loc, 2, ctx.FLOAT, false, 0, 0);
-    const u = (n: string) => ctx.getUniformLocation(prog, n);
-    const [uLook, uShift, uGrow, uOver] = [u("uLook"), u("uShift"), u("uGrow"), u("uOver")];
-    // Sideways movement is measured against the painting's width; on tall, narrow paintings (Saturn, the Pearl
-    // Earring, the Scream) that meant far less visible movement. Measure it against the height there instead.
-    ctx.uniform2f(u("uAxis"), Math.max(1, 1 / exhibit.ratio), 1);
-    ctx.uniform1i(u("uPaint"), 0);
-    ctx.uniform1i(u("uDepth"), 1);
+    // Set up once any walk into this room has finished arriving: creating the context and uploading the painting
+    // takes ~100 ms, which made the arriving room jump mid-walk. (Until then the flat painting shows at the same size.)
+    let stop: (() => void) | void, cancelled = false;
+    const setup = (): (() => void) | void => {
+      const c = canvas.current!;
+      const ctx = c.getContext("webgl", { premultipliedAlpha: false, antialias: false });
+      const prog = ctx && program(ctx);
+      if (!ctx || !prog) return setGl(false);
+      ctx.useProgram(prog);
+      const buf = ctx.createBuffer();
+      ctx.bindBuffer(ctx.ARRAY_BUFFER, buf);
+      ctx.bufferData(ctx.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), ctx.STATIC_DRAW);
+      const loc = ctx.getAttribLocation(prog, "a");
+      ctx.enableVertexAttribArray(loc);
+      ctx.vertexAttribPointer(loc, 2, ctx.FLOAT, false, 0, 0);
+      const u = (n: string) => ctx.getUniformLocation(prog, n);
+      const [uLook, uShift, uGrow, uOver] = [u("uLook"), u("uShift"), u("uGrow"), u("uOver")];
+      // Sideways movement is measured against the painting's width; on tall, narrow paintings (Saturn, the Pearl
+      // Earring, the Scream) that meant far less visible movement. Measure it against the height there instead.
+      ctx.uniform2f(u("uAxis"), Math.max(1, 1 / exhibit.ratio), 1);
+      ctx.uniform1i(u("uPaint"), 0);
+      ctx.uniform1i(u("uDepth"), 1);
 
-    // If the browser drops this context (GPU memory pressure, too many open), show the flat painting instead of black.
-    const lost = (e: Event) => {
-      e.preventDefault();
-      setGl(false);
-    };
-    c.addEventListener("webglcontextlost", lost);
-
-    let alive = true, ready = 0, raf = 0;
-    const textures: WebGLTexture[] = [];
-    const load = (src: string, unit: number) => {
-      const img = new window.Image();
-      img.onload = () => {
-        if (!alive) return;
-        const t = ctx.createTexture();
-        textures.push(t);
-        ctx.activeTexture(ctx.TEXTURE0 + unit);
-        ctx.bindTexture(ctx.TEXTURE_2D, t);
-        ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA, ctx.RGBA, ctx.UNSIGNED_BYTE, img);
-        for (const [k, v] of [[ctx.TEXTURE_MIN_FILTER, ctx.LINEAR], [ctx.TEXTURE_MAG_FILTER, ctx.LINEAR], [ctx.TEXTURE_WRAP_S, ctx.CLAMP_TO_EDGE], [ctx.TEXTURE_WRAP_T, ctx.CLAMP_TO_EDGE]]) ctx.texParameteri(ctx.TEXTURE_2D, k, v);
-        ready++;
+      // If the browser drops this context (GPU memory pressure, too many open), show the flat painting instead of black.
+      const lost = (e: Event) => {
+        e.preventDefault();
+        setGl(false);
       };
-      img.src = src;
-    };
-    load(`${dir}/base.webp`, 0);
-    load(`${dir}/depth.webp`, 1);
+      c.addEventListener("webglcontextlost", lost);
 
-    const frame = () => {
-      if (!alive) return;
-      raf = requestAnimationFrame(frame);
-      const r = c.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio);
-      const w = Math.round((c.clientWidth || r.width) * dpr), h = Math.round((c.clientHeight || r.height) * dpr);
-      if (c.width !== w || c.height !== h) {
-        c.width = w;
-        c.height = h;
-        ctx.viewport(0, 0, w, h);
-      }
-      if (ready < 2) return;
-      const zz = z.get(), a = amount.get();
-      ctx.uniform2f(uLook, mx.get() * a, my.get() * a);
-      ctx.uniform1f(uShift, (0.022 + 0.03 * zz) * a);
-      ctx.uniform1f(uGrow, 0.1 * zz);
-      // The overscan relaxes to the painting's true size as the parallax settles for the magnifying glass,
-      // so the glass, the clues and the canvas line up exactly.
-      ctx.uniform1f(uOver, 1 - (1 - OVERSCAN) * a);
-      ctx.drawArrays(ctx.TRIANGLE_STRIP, 0, 4);
+      let alive = true, ready = 0, raf = 0, since = 0;
+      const textures: WebGLTexture[] = [];
+      const load = (src: string, unit: number) => {
+        // Decoded off the main thread into a bitmap, which the graphics card takes quickly (an <img> is copied again
+        // on upload, which held up a frame just as a room arrived).
+        fetch(src)
+          .then((res) => res.blob())
+          .then((b) => createImageBitmap(b))
+          .then((img) => {
+          if (!alive) return img.close();
+          const t = ctx.createTexture();
+          textures.push(t);
+          ctx.activeTexture(ctx.TEXTURE0 + unit);
+          ctx.bindTexture(ctx.TEXTURE_2D, t);
+          ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA, ctx.RGBA, ctx.UNSIGNED_BYTE, img);
+          for (const [k, v] of [[ctx.TEXTURE_MIN_FILTER, ctx.LINEAR], [ctx.TEXTURE_MAG_FILTER, ctx.LINEAR], [ctx.TEXTURE_WRAP_S, ctx.CLAMP_TO_EDGE], [ctx.TEXTURE_WRAP_T, ctx.CLAMP_TO_EDGE]]) ctx.texParameteri(ctx.TEXTURE_2D, k, v);
+          img.close();
+          ready++;
+        })
+          .catch(() => {});
+      };
+      load(`${dir}/base.webp`, 0);
+      load(`${dir}/depth.webp`, 1);
+
+      const frame = () => {
+        if (!alive) return;
+        raf = requestAnimationFrame(frame);
+        const r = c.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio);
+        const w = Math.round((c.clientWidth || r.width) * dpr), h = Math.round((c.clientHeight || r.height) * dpr);
+        if (c.width !== w || c.height !== h) {
+          c.width = w;
+          c.height = h;
+          ctx.viewport(0, 0, w, h);
+        }
+        if (ready < 2) return;
+        // The depth view takes over from the flat painting with no parallax and eases it in over ~0.7 s, so the
+        // painting never jumps to follow the pointer the moment it starts (as at the end of a walk into a room).
+        if (!since) since = performance.now();
+        const t = Math.min(1, (performance.now() - since) / 700);
+        const zz = z.get(), a = amount.get() * t * t * (3 - 2 * t);
+        ctx.uniform2f(uLook, mx.get() * a, my.get() * a);
+        ctx.uniform1f(uShift, (0.022 + 0.03 * zz) * a);
+        ctx.uniform1f(uGrow, 0.1 * zz);
+        // The overscan stays put, glass out or not: at true size the scans' rough edges showed inside the frame.
+        // (The magnifying glass and the clue marks map through it: shown / underneath.)
+        ctx.uniform1f(uOver, overscan(exhibit));
+        ctx.drawArrays(ctx.TRIANGLE_STRIP, 0, 4);
+      };
+      frame();
+      return () => {
+        alive = false;
+        cancelAnimationFrame(raf);
+        c.removeEventListener("webglcontextlost", lost);
+        // Free the painting's GPU memory as the room closes; otherwise every room visited stays on the graphics card.
+        textures.forEach((t) => ctx.deleteTexture(t));
+        ctx.deleteBuffer(buf);
+        ctx.deleteProgram(prog);
+      };
     };
-    frame();
+    const go = () => {
+      if (cancelled) return;
+      if (document.documentElement.dataset.walking) return void setTimeout(go, 60);
+      stop = setup();
+    };
+    go();
     return () => {
-      alive = false;
-      cancelAnimationFrame(raf);
-      c.removeEventListener("webglcontextlost", lost);
-      // Free the painting's GPU memory as the room closes; otherwise every room visited stays on the graphics card.
-      textures.forEach((t) => ctx.deleteTexture(t));
-      ctx.deleteBuffer(buf);
-      ctx.deleteProgram(prog);
+      cancelled = true;
+      stop?.();
     };
-  }, [dir, mx, my, amount, z, exhibit.ratio]);
+  }, [dir, mx, my, amount, z, exhibit]);
 
   return (
     <div className="relative size-full">
@@ -174,7 +201,9 @@ export default function Painting({ exhibit, loupe, speaking, onHotspot, clue, on
           style={{ backgroundImage: `url(${blur[exhibit.slug as keyof typeof blur]})` }}
         />
         {/* The flat painting underneath: shown while the shader loads, and if WebGL is unavailable. */}
-        <Image src={`${dir}/base.webp`} alt={`${exhibit.title} by ${exhibit.artist}`} fill unoptimized preload className="pointer-events-none select-none text-transparent" draggable={false} />
+        {/* Drawn at the depth view's slight overscan whenever that view will cover it, so the hand-over from this flat
+            painting to the depth view (as a room opens) never shows as a small zoom. */}
+        <Image src={`${dir}/base.webp`} alt={`${exhibit.title} by ${exhibit.artist}`} fill unoptimized preload className="pointer-events-none select-none text-transparent" style={gl ? { transform: `scale(${1 / overscan(exhibit)})` } : undefined} draggable={false} />
         {gl && <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />}
         {!loupe &&
           !looking &&
@@ -190,7 +219,7 @@ export default function Painting({ exhibit, loupe, speaking, onHotspot, clue, on
                 data-hotspot={h.id}
                 // A small ring on the figure, the same size on every painting.
                 className={`group absolute size-[clamp(30px,3.4vmin,42px)] -translate-1/2 cursor-pointer rounded-full transition-opacity duration-700 ${speaking === h.id || turn ? "opacity-100" : lit ? "opacity-55 hover:opacity-100" : "opacity-0 hover:opacity-60 focus-visible:opacity-60"}`}
-                style={{ left: pct(shown(h.x)), top: pct(shown(h.y)) }}
+                style={{ left: pct(shown(h.x, overscan(exhibit))), top: pct(shown(h.y, overscan(exhibit))) }}
               >
                 {speaking === h.id ? (
                   // Selected: the ring dissolves into a very faint warm halo over the figure.

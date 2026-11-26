@@ -2,10 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { preload } from "react-dom";
 import {
   AnimatePresence,
+  animate,
   motion,
   useMotionValue,
   useMotionValueEvent,
@@ -15,12 +17,31 @@ import {
 } from "motion/react";
 import AudioScene from "@/components/AudioScene";
 import CarvedFrame from "@/components/CarvedFrame";
-import Painting, { shown } from "@/components/Painting";
+import Painting, { overscan, shown } from "@/components/Painting";
 import SoundToggle from "@/components/SoundToggle";
-import { periods, type Exhibit, type Technique } from "@/content/gallery";
+import { exhibits, periods, type Exhibit, type Technique } from "@/content/gallery";
 import { speak, stopVoice, useAudio, voiceTime, warm } from "@/lib/audio";
 import { cueAt, sentences } from "@/lib/subtitles";
 import { hang, type Hang, type Rect } from "@/lib/hang";
+
+// A move between rooms: set as the old room finishes leaving, read by the new one as it opens.
+// dir: 1 walking right (next), -1 left. far: into another wing (the corridor walk); else a slight slide along the wall.
+let travel: { dir: 1 | -1; far: boolean; at: number } | null = null;
+// The next room's painting, decoded in the background while the old room glides out, so its first frame doesn't stop
+// to decode a large image mid-glide. Kept here so the decoded copy stays cached for the room that shows it.
+const decoded = new Map<string, HTMLImageElement>();
+function predecode(url: string): Promise<unknown> {
+  let img = decoded.get(url);
+  if (!img) {
+    img = new window.Image();
+    img.src = url;
+    decoded.set(url, img);
+  }
+  return img.decode().catch(() => {});
+}
+// Resolves the browser's view transition once the next room is on the page (see walkTo).
+let slideReady: (() => void) | null = null;
+const WALK = { far: { out: 0.6, in: 0.85, x: 34 }, near: { out: 0.42, in: 0.42, x: 4 } };
 
 export default function ExhibitRoom({
   exhibit,
@@ -32,6 +53,103 @@ export default function ExhibitRoom({
   next: string;
 }) {
   const [loupe, setLoupe] = useState(false);
+  // The walk between rooms. p runs from -1 to 1: 0 is standing in the room; ±1 is out of it, on that side, deep in
+  // the archway between. The leaving room plays 0 → ∓1, the arriving one ±1 → 0, so the two halves meet in the dark.
+  const router = useRouter();
+  const reduceMotion = useReducedMotion();
+  // A room opened by a walk starts where the walk left off (not at rest for a frame first).
+  const p = useMotionValue(travel ? travel.dir : 0);
+  const far = useMotionValue(travel && !travel.far ? 0 : 1); // 1 walking into another wing, 0 sliding along the same wall
+  const roomEl = useRef<HTMLDivElement>(null);
+  const walking = useRef(false);
+  const roomX = useTransform(() => `${p.get() * WALK[far.get() ? "far" : "near"].x}vw`);
+  // Two footsteps' worth of bob across a walk into another wing; none for the slide along the same wall.
+  const roomY = useTransform(() => `${far.get() ? -Math.abs(Math.sin(p.get() * Math.PI * 2)) * 0.6 : 0}dvh`);
+  const roomFilter = useTransform(() => {
+    const a = Math.abs(p.get());
+    return far.get() ? `blur(${a * 6}px) brightness(${1 - a * 0.8})` : `brightness(${1 - a * 0.35})`; // dimming only: a blur here redraws the whole new room each frame
+  });
+  const archX = useTransform(() => {
+    const v = p.get();
+    return `${(v <= 0 ? 1 + v : v - 1) * 100}vw`;
+  });
+  useLayoutEffect(() => {
+    const t = travel;
+    // Cleared a beat later, not now: this can run again as the new room settles (Next shows the page twice on
+    // arrival, and React runs effects twice in development), and a run without it would cut the walk short.
+    const clear = setTimeout(() => travel === t && (travel = null));
+    walking.current = false;
+    // A same-wing slide waits for this room's painting to be decoded before the browser plays it, so the first
+    // frames don't stop to decode it mid-slide. (Drawing is paused while it waits, so no animation frames: a timer.)
+    if (slideReady) {
+      const done = slideReady;
+      slideReady = null;
+      Promise.all([predecode(`/exhibits/${exhibit.slug}/base.webp`), new Promise((ok) => setTimeout(ok, 30))]).then(done);
+    }
+    if (t) {
+      far.set(t.far ? 1 : 0);
+      p.set(t.dir);
+      // Motion writes new values on its next frame; place the room now, so its first frame is already in position.
+      const w = WALK[t.far ? "far" : "near"], el = roomEl.current;
+      if (el) el.style.transform = `translateX(${t.dir * w.x}vw)`;
+    }
+    // Arrived by a walk, or shown again mid-walk or after leaving by one: walk the rest of the way in.
+    // Along the same wall the two halves are one glide: the old room speeds up into the swap (sine ease-in) and the
+    // new one carries on at the same speed, slowing to rest (sine ease-out, same length). The moment the new room
+    // took to open is skipped rather than shown as a pause, so the glide never stalls.
+    const near = !far.get();
+    const a = animate(p, 0, { duration: p.get() ? WALK[near ? "near" : "far"].in : 0, ease: near ? [0.61, 1, 0.88, 1] : [0.22, 1, 0.36, 1] });
+    // While a room walks in, its painting's depth view waits (components/Painting.tsx), so nothing heavy lands mid-walk.
+    const root = document.documentElement;
+    if (p.get()) {
+      root.dataset.walking = "1";
+      a.then(() => delete root.dataset.walking);
+    }
+    if (t && near) a.time = Math.min((performance.now() - t.at) / 1000, WALK.near.in * 0.4);
+    return () => {
+      a.stop();
+      clearTimeout(clear);
+      delete root.dataset.walking;
+    };
+  }, [p, far, exhibit.period, exhibit.slug]);
+  const walkTo = (e: React.MouseEvent, slug: string, dir: 1 | -1) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return; // a new tab opens as usual
+    e.preventDefault();
+    if (walking.current) return;
+    walking.current = true;
+    if (reduceMotion) return router.push(`/exhibit/${slug}`);
+    const isFar = exhibits.find((x) => x.slug === slug)?.period !== exhibit.period;
+    // Along the same wall: a view transition. The browser keeps a picture of this room, builds the next one out of
+    // sight, then slides and cross-fades between the two pictures on the graphics card, so nothing the new room does
+    // while it opens can make the movement stutter. (Directions and timing: globals.css, "room".)
+    if (!isFar && document.startViewTransition) {
+      const root = document.documentElement;
+      root.dataset.walk = dir > 0 ? "next" : "prev";
+      const vt = document.startViewTransition(
+        () =>
+          new Promise<void>((done) => {
+            slideReady = done;
+            setTimeout(done, 1500); // never hold the page frozen if something goes wrong
+            router.push(`/exhibit/${slug}`);
+          }),
+      );
+      vt.finished.finally(() => {
+        delete root.dataset.walk;
+        walking.current = false;
+      });
+      return;
+    }
+    far.set(isFar ? 1 : 0);
+    // Into another wing the walk gathers pace into the dark; along the same wall it gathers pace into a light dip, so
+    // the painting changes mid-glide while the room is slightly dimmed and soft rather than as a visible cut.
+    const ready = predecode(`/exhibits/${slug}/base.webp`);
+    const glide = animate(p, -dir, { duration: WALK[isFar ? "far" : "near"].out, ease: isFar ? [0.55, 0, 0.75, 0.2] : [0.12, 0, 0.39, 0] });
+    // Hand over once the glide is done and the painting decoded (never waiting more than a moment for it).
+    Promise.all([glide, Promise.race([ready, new Promise((ok) => setTimeout(ok, 250))])]).then(() => {
+      travel = { dir, far: isFar, at: performance.now() };
+      router.push(`/exhibit/${slug}`);
+    });
+  };
   // The rooms either side are fetched ahead, so the arrows never open onto an empty frame.
   for (const s of [prev, next])
     for (const f of ["base", "depth"]) preload(`/exhibits/${s}/${f}.webp`, { as: "image", fetchPriority: "low" });
@@ -130,9 +248,10 @@ export default function ExhibitRoom({
     }
   };
 
-  // Where the painting and its plate hang, measured from the screen (the entry flip lands on the same spot).
+  // Where the painting and its plate hang, measured from the screen (the entry flip lands on the same spot). Measured
+  // before the room is first drawn, so a room arriving by a walk never shows its walls a frame ahead of its painting.
   const [place, setPlace] = useState<Hang | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const measure = () =>
       setPlace(hang(innerWidth, innerHeight, exhibit.ratio));
     measure();
@@ -152,7 +271,7 @@ export default function ExhibitRoom({
           Math.max(
             22,
             place.painting.x +
-              shown((voice ?? handOff)!.x) * place.painting.w -
+              shown((voice ?? handOff)!.x, overscan(exhibit)) * place.painting.w -
               (place.painting.x + place.painting.w / 2 - bubbleW / 2),
           ),
         )
@@ -168,6 +287,11 @@ export default function ExhibitRoom({
   });
 
   // ---- Stepping into the painting: scroll (or pinch, swipe, arrow keys) walks the camera toward it. ----
+  // Fully in, the painting is this many times larger than just covering the screen: enough to look closely and drag
+  // around every part of it. It reaches the middle of the screen early (by the first step in) and stays there.
+  const DEEP = 1.7;
+  const fullScale = (p: Rect) => Math.max(innerWidth / p.w, innerHeight / p.h) * 1.03 * DEEP;
+  const centred = (z: number) => 1 - (1 - Math.min(1, z / 0.35)) ** 2;
   const zoom = useSpring(0, { stiffness: 70, damping: 20 });
   const [depth, setDepth] = useState(0);
   useMotionValueEvent(zoom, "change", (v) =>
@@ -251,7 +375,7 @@ export default function ExhibitRoom({
   const panX = useMotionValue(0), panY = useMotionValue(0);
   const room = useCallback(() => {
     if (!place) return { x: 0, y: 0 };
-    const p = place.painting, S = Math.max(innerWidth / p.w, innerHeight / p.h) * 1.03, s = Math.pow(S, zoom.get());
+    const p = place.painting, s = Math.pow(fullScale(p), zoom.get());
     return { x: Math.max(0, (p.w * s - innerWidth) / 2), y: Math.max(0, (p.h * s - innerHeight) / 2) };
   }, [place, zoom]);
   const panBy = useCallback(
@@ -312,12 +436,13 @@ export default function ExhibitRoom({
     if (!place) return "none";
     const z = zoom.get(),
       p = place.painting;
-    const S = Math.max(innerWidth / p.w, innerHeight / p.h) * 1.03; // just covers the screen
-    const s = Math.pow(S, z);
+    const s = Math.pow(fullScale(p), z), c = centred(z);
     // the visitor's panning, kept within the painting as the zoom changes
     const rx = Math.max(0, (p.w * s - innerWidth) / 2), ry = Math.max(0, (p.h * s - innerHeight) / 2);
     const ox = Math.max(-rx, Math.min(rx, panX.get())), oy = Math.max(-ry, Math.min(ry, panY.get()));
-    return `translate(${(innerWidth / 2 - (p.x + p.w / 2)) * z + ox}px, ${(innerHeight / 2 - (p.y + p.h / 2)) * z + oy}px) scale(${s})`;
+    // Into the middle of the screen, allowing for the room's own gentle scale around the screen's centre.
+    const k = 1 - (1 - c) / (1 + 0.35 * z); // (the room scales by 1 + 0.35 z: roomScale, below)
+    return `translate(${(innerWidth / 2 - (p.x + p.w / 2)) * k + ox}px, ${(innerHeight / 2 - (p.y + p.h / 2)) * k + oy}px) scale(${s})`;
   });
   const origin = place
     ? `${place.painting.x + place.painting.w / 2}px ${place.painting.y + place.painting.h / 2}px`
@@ -329,7 +454,10 @@ export default function ExhibitRoom({
   return (
     // overflow-clip, not hidden: a hidden box can still be scrolled by the browser (bringing a focused button into
     // view), which slid the whole room sideways off the screen. A clipped one never moves.
-    <main className={`fixed inset-0 overflow-clip bg-ink ${depth && !loupe ? "cursor-grab active:cursor-grabbing" : ""}`}>
+    <>
+    <main className={`fixed inset-0 overflow-clip bg-ink ${depth && !loupe ? "cursor-grab touch-none active:cursor-grabbing" : ""}`}>
+      {/* Everything in the room walks; the screen's edge stays put, so the wall just past it slides into view. */}
+      <motion.div ref={roomEl} className="absolute inset-0 [view-transition-name:room]" style={{ x: roomX, y: roomY, filter: roomFilter }}>
       <AudioScene music={`/audio/music/${exhibit.slug}.mp3`} />{" "}
       {/* its own piece, looping its slice while the visitor stays */}
       {/* The wing's exhibit room: the same walls, rail and floor as the gallery, one spotlight on the painting. */}
@@ -379,7 +507,7 @@ export default function ExhibitRoom({
                 looking={depth > 0}
               />
               {/* A clue bigger than the glass: once found, a gold line draws its shape over the painting, then fades. */}
-            {reveal?.outline && <ClueOutline key={reveal.id} lines={reveal.outline} />}
+            {reveal?.outline && <ClueOutline key={reveal.id} lines={reveal.outline} ov={overscan(exhibit)} />}
             {/* Light from the spotlight above falls across the canvas. */}
               <span
                 aria-hidden
@@ -506,7 +634,8 @@ export default function ExhibitRoom({
               its two controls as small brass buttons. */}
           <motion.aside
             className="absolute flex flex-col [border-image-repeat:round] [border-image-slice:46_fill] [border-image-source:url(/rooms/panel-frame.webp)] [border-style:solid] [border-width:clamp(8px,0.8vw,14px)] px-[clamp(7px,0.75vw,13px)] py-[clamp(5px,0.5vw,9px)] shadow-[0_10px_24px_-8px_rgb(0_0_0/0.8)]"
-            // Landscape: the plate sizes itself to its text and hangs centred on the painting's height.
+            // Landscape: every painting's plate is the same size (fixed width and height, up to the wall's height), hung
+            // centred on the painting's height; its text sits centred inside.
             // It steps out of view as the visitor steps into the painting.
             style={{
               opacity: plateFade,
@@ -517,70 +646,47 @@ export default function ExhibitRoom({
                     width: place.plate.w,
                     top: place.painting.y + place.painting.h / 2,
                     y: "-50%",
-                    maxHeight: place.plate.h,
+                    height: Math.min(place.plate.h, 540),
                   }
                 : box(place.plate)),
             }}
           >
-            <div className="engraved flex min-h-0 flex-1 flex-col transition-[filter] duration-500 [border-image:url(/rooms/plaque.webp)_16_24_fill] [border-style:solid] [border-width:10px_20px] shadow-[0_4px_10px_-4px_rgb(0_0_0/0.8)] brightness-[0.9] hover:brightness-100">
-              <div ref={fit} className="flex min-h-0 flex-1 flex-col justify-center-safe overflow-y-auto px-1 py-3.5 [scrollbar-width:none]">
-                {/* Who */}
-                <p className="font-display text-[11px] font-semibold tracking-[0.24em] text-[#5c4630] uppercase">
-                  {exhibit.artist}
-                </p>
-                <p className="font-serif text-[12.5px] text-[#6b5434]">
-                  {exhibit.artistLife.replace(", ", " · ")}
-                  {/* The art period, so visitors know where in the story of art they stand. */}
-                  <span className="text-[#8a6a3a] italic">
-                    {" · "}
-                    {periods.find((w) => w.id === exhibit.period)?.name}
-                  </span>
-                </p>
-                {/* What: the anchor of the plate */}
-                <h1 className="mt-2 font-serif text-[clamp(1.35rem,min(1.75vw,3.3dvh),1.8rem)] leading-[1.08] font-medium text-[#1d140b] italic">
+            <div className="engraved flex min-h-0 flex-1 flex-col transition-[filter] duration-500 [border-image:url(/rooms/plaque.webp)_22_24_fill] [border-style:solid] [border-width:13px_20px] shadow-[0_4px_10px_-4px_rgb(0_0_0/0.8)] brightness-[0.9] hover:brightness-100">
+              <div ref={fit} className="flex min-h-0 flex-1 flex-col justify-center-safe overflow-y-auto px-1 py-3.5 [scrollbar-width:none] portrait:[mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]">
+                {/* What: the painting leads, as on a museum label. Italic is kept for the title and the question only. */}
+                <h1 className="font-serif text-[clamp(1.5rem,min(1.95vw,3.6dvh),2rem)] leading-[1.05] font-medium text-[#1d140b] italic">
                   {exhibit.title}
                 </h1>
-                {/* Facts */}
-                <p className="mt-2 border-t border-[#a8916a]/55 pt-1.5 font-serif text-[12.5px] leading-snug text-[#5c4a36]">
-                  {exhibit.year} · {exhibit.medium}
-                  <br />
-                  {exhibit.location}
+                {/* Who, right under it */}
+                <p className="mt-1.5 font-serif text-[13px] leading-snug text-[#4a3a28]">
+                  <span className="text-[12px] font-semibold tracking-[0.16em] uppercase">{exhibit.artist}</span>
+                  <span className="text-[#8a6a3a]"> · </span>
+                  {exhibit.artistLife.replace(", ", ", ")}
                 </p>
-                {/* The moment: the hook, set as a pull-quote */}
-                <PlateLabel>The moment</PlateLabel>
-                <p className="border-l-2 border-[#b8892e] pl-3 font-serif text-[clamp(15px,1.05vw,17px)] leading-[1.35] text-[#22180e] italic">
+                {/* The art period, so visitors know where in the story of art they stand. */}
+                <p className="font-serif text-[12.5px] leading-snug text-[#7a6040]">{periods.find((w) => w.id === exhibit.period)?.name}</p>
+                {/* Facts: one quiet line, "1642 · Oil on canvas | Rijksmuseum, Amsterdam" */}
+                <p className="mt-2 font-serif text-[12.5px] leading-[1.45] text-[#5c4a36]">
+                  {exhibit.year} · {exhibit.medium}
+                  <span className="text-[#a8916a]"> | </span>
+                  <span className="whitespace-nowrap">{exhibit.location}</span>
+                </p>
+                {/* The moment: the hook, set off by a groove cut into the brass (a dark cut with a light catch beside it) */}
+                <p className="mt-4 border-l-2 border-[rgb(58_42_24/0.42)] pl-3 font-serif [box-shadow:inset_1px_0_0_rgb(255_250_236/0.5)] text-[clamp(14px,0.95vw,15px)] leading-[1.5] text-[#2a1f15]">
                   {exhibit.hook}
                 </p>
 
                 <PlateLabel>The story</PlateLabel>
-                <p className="font-serif text-[clamp(14px,0.95vw,15px)] leading-[1.45] text-[#2a1f15]">
+                <p className="font-serif text-[clamp(14px,0.95vw,15px)] leading-[1.5] text-[#2a1f15]">
                   {exhibit.about}
                 </p>
 
-                <div className="mt-2">
-                  <BrassButton
-                    wide
-                    on={loupe}
-                    onClick={toggleLoupe}
-                    keys="L"
-                  >
-                    <LoupeIcon />{" "}
-                    {loupe
-                      ? "Put the magnifying glass away"
-                      : solved
-                        ? "All clues found · Look again"
-                        : found
-                          ? `Keep searching · ${found} of ${exhibit.techniques.length} found`
-                          : `Find the ${exhibit.techniques.length} hidden clues`}
-                  </BrassButton>
-                </div>
-
                 {/* The question: the thought to leave with, set apart at the foot */}
-                <div className="mt-2">
+                <div className="mt-4">
                   <svg
                     viewBox="0 0 120 10"
                     aria-hidden
-                    className="mx-auto mb-0.5 h-2 w-24 text-[#a8916a]"
+                    className="mx-auto mb-1 h-2 w-24 text-[#a8916a]"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="1"
@@ -594,11 +700,24 @@ export default function ExhibitRoom({
                     />
                   </svg>
                   <PlateLabel>The question</PlateLabel>
-                  <p className="font-serif text-[clamp(14.5px,1vw,16px)] leading-[1.4] font-medium text-[#22180e] italic">
+                  <p className="font-serif text-[clamp(14.5px,1vw,16px)] leading-[1.45] font-medium text-[#22180e] italic">
                     {exhibit.dilemma}
                   </p>
                 </div>
               </div>
+
+              {/* The clue hunt: a small button in the gallery's own furniture (dark wood, a thin gilt edge, gilt lettering,
+                  like the room's arrows and sound button), set into the foot of the plate. Outside the text, so it never
+                  scrolls out of sight on a phone. */}
+              <button
+                onClick={toggleLoupe}
+                aria-pressed={loupe}
+                aria-keyshortcuts="L"
+                className={`mx-auto mt-1 mb-3 flex shrink-0 items-center gap-1.5 rounded-sm px-3.5 py-1.5 font-serif text-[12px] font-semibold tracking-[0.18em] uppercase ring-1 shadow-[inset_0_1px_0_rgb(255_226_160/0.18),0_2px_6px_-2px_rgb(0_0_0/0.6)] transition duration-300 ${loupe ? "bg-[#3a2816] text-[#f6dfa4] ring-gilt" : "bg-[#24180e] text-[#e6c98a] ring-gilt/60 hover:bg-[#33230f] hover:text-[#f6dfa4] hover:ring-gilt hover:shadow-[inset_0_1px_0_rgb(255_226_160/0.25),0_0_12px_-2px_rgb(201_164_92/0.7)]"}`}
+              >
+                <LoupeIcon />
+                {loupe ? "Put the glass away" : "Find clues"}
+              </button>
             </div>
           </motion.aside>
 
@@ -614,7 +733,8 @@ export default function ExhibitRoom({
                 {exhibit.soundtrack.players && <span className="block text-[0.92em] text-parchment/60">{exhibit.soundtrack.players}</span>}
               </p>
             )}
-            {!loupe && depth !== 1 && (
+            {/* Only once the visitor has stepped in: how to step back out. (No "step inside" prompt standing back.) */}
+            {!loupe && !!depth && depth !== 1 && (
               <motion.p
                 key={depth}
                 initial={{ opacity: 0 }}
@@ -631,9 +751,7 @@ export default function ExhibitRoom({
                   aria-hidden
                   className="h-px w-[clamp(28px,5vw,64px)] bg-gradient-to-r from-transparent to-gilt/70"
                 />
-                {depth
-                  ? "Scroll or pinch back to step out"
-                  : "Pinch or scroll to step inside the painting"}
+                Scroll or pinch back to step out
                 <span
                   aria-hidden
                   className="h-px w-[clamp(28px,5vw,64px)] bg-gradient-to-l from-transparent to-gilt/70"
@@ -673,9 +791,17 @@ export default function ExhibitRoom({
           </button>
         </div>
       )}
-      <RoomArrow side="left" href={`/exhibit/${prev}`} />
-      <RoomArrow side="right" href={`/exhibit/${next}`} />
+      <RoomArrow side="left" href={`/exhibit/${prev}`} onClick={(e) => walkTo(e, prev, -1)} />
+      <RoomArrow side="right" href={`/exhibit/${next}`} onClick={(e) => walkTo(e, next, 1)} />
+      </motion.div>
     </main>
+    {/* The archway: a dark wall edge close to the camera (so out of focus), crossing the view on a walk between wings. */}
+    <motion.div
+      aria-hidden
+      className="pointer-events-none fixed inset-y-0 left-0 z-50 w-screen blur-md [background:linear-gradient(90deg,transparent,rgb(9_6_4/0.96)_24%,#050302_50%,rgb(9_6_4/0.96)_76%,transparent)]"
+      style={{ x: archX, opacity: far }}
+    />
+    </>
   );
 }
 
@@ -733,7 +859,7 @@ function Warmth({ near }: { near: number }) {
 /** A small engraved section label on the plate. */
 function PlateLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mt-2 mb-0.5 font-display text-[10.5px] font-semibold tracking-[0.26em] text-[#8a6a3a] uppercase">
+    <p className="mt-4 mb-1 font-serif text-[11.5px] font-semibold tracking-[0.22em] text-[#8a6a3a] uppercase">
       {children}
     </p>
   );
@@ -756,10 +882,11 @@ function LoupeIcon() {
   );
 }
 
-function RoomArrow({ side, href }: { side: "left" | "right"; href: string }) {
+function RoomArrow({ side, href, onClick }: { side: "left" | "right"; href: string; onClick: (e: React.MouseEvent) => void }) {
   return (
     <Link
       href={href}
+      onClick={onClick}
       aria-label={side === "left" ? "Previous painting" : "Next painting"}
       className={`absolute top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-[rgb(14_9_6/0.45)] text-xl text-parchment ring-1 ring-gilt/50 backdrop-blur-sm transition hover:bg-gilt hover:text-ink ${side === "left" ? "left-[max(env(safe-area-inset-left),1.5vw)]" : "right-[max(env(safe-area-inset-right),1.5vw)]"}`}
     >
@@ -855,13 +982,13 @@ function useFitToHeight() {
 
 /** Draws a found clue's shape (lines in painting fractions) as a soft gold line that traces itself, holds, then
  *  fades, so a shape too big for the glass (the brain in the Creation of Adam) can be seen whole. */
-function ClueOutline({ lines }: { lines: [number, number][][] }) {
+function ClueOutline({ lines, ov }: { lines: [number, number][][]; ov: number }) {
   return (
     <svg aria-hidden viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full">
       {lines.map((pts, i) => (
         <motion.path
           key={i}
-          d={`M${pts.map(([x, y]) => `${x},${y}`).join(" L")}`}
+          d={`M${pts.map(([x, y]) => `${shown(x, ov)},${shown(y, ov)}`).join(" L")}`} // the painting hangs slightly enlarged
           fill="none"
           stroke="rgb(255 222 150)"
           strokeWidth={2.5}

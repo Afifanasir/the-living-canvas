@@ -10,6 +10,21 @@ export default function SoundToggle({ hint = false }: { hint?: boolean }) {
   const waiting = !live && !muted;
   return (
     <div className="relative flex flex-col items-end">
+      <div className="flex items-center gap-2.5">
+      {/* The maker's mark, beside the sound button and the same size, lit a touch more (gilt ring and glow): it leads to
+          the artist's LinkedIn. */}
+      <a
+        href="https://www.linkedin.com/in/afifanasir/"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Afifa Nasir on LinkedIn (opens in a new tab)"
+        className="group/mark grid size-9 shrink-0 place-items-center rounded-full bg-[rgb(14_9_6/0.55)] shadow-[0_0_14px_rgb(201_164_92/0.35)] ring-1 ring-gilt/70 transition-all duration-300 hover:shadow-[0_0_20px_rgb(201_164_92/0.6)] hover:ring-gilt"
+      >
+        <span
+          aria-hidden
+          className="block h-[9px] w-[22px] bg-[#f3e3bd] transition-colors duration-300 [mask:url(/brand/an-mark.png)_center/contain_no-repeat] group-hover/mark:bg-[#fbeecb]"
+        />
+      </a>
       <button
         onClick={() => (waiting ? unlock() : setMuted(!muted))}
         aria-pressed={!muted}
@@ -22,6 +37,7 @@ export default function SoundToggle({ hint = false }: { hint?: boolean }) {
           {muted ? <path d="M15.5 9.5l5 5m0-5l-5 5" /> : <path d="M15 9a4 4 0 010 6m2.5-8.5a7.5 7.5 0 010 11" />}
         </svg>
       </button>
+      </div>
       {hint && waiting && (
         // A callout hanging from the button, its arrow pointing up at it, bobbing gently so the eye finds it.
         <button

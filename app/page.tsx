@@ -2,7 +2,7 @@
 
 import Image, { getImageProps } from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { animate, motion, transform, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, type MotionValue } from "motion/react";
+import { animate, easeInOut, motion, transform, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform, type MotionValue } from "motion/react";
 import AudioScene, { GALLERY } from "@/components/AudioScene";
 import { setScene } from "@/lib/audio";
 import PortalDust from "@/components/PortalDust";
@@ -48,7 +48,7 @@ const FLAMES: [number, number, number, number][] = [
 ];
 
 /** Living candlelight over the hall's painted flames. Each flame is driven by its own layered, never-repeating
- *  flicker: mostly steady, with irregular bursts of flutter as if a draught passed, then calm again. The flame
+ *  flicker: always alive, with irregular stronger bursts of flutter as if a draught passed. The flame
  *  stretches, shrinks and leans; its glow on the wall brightens and dims with it. Laid over the wide painting exactly
  *  as it is cropped (the portrait painting has no candles in view). */
 function CandleLight() {
@@ -69,8 +69,9 @@ function CandleLight() {
       if (document.hidden) return;
       const t = now / 1000;
       seeds.forEach((s, i) => {
-        // A draught comes and goes: calm most of the time, then a burst of flutter.
-        const gust = 0.5 + 0.6 * Math.pow(Math.max(0, Math.sin(t * s.g + s.gp)), 2) + 0.25 * Math.max(0, Math.sin(t * s.g * 2.7 + s.gp * 1.9));
+        // Always alive (a visible flicker from the first moment the hall is seen, never a still lull), and now and then
+        // a draught passes and the flutter grows.
+        const gust = 0.9 + 0.4 * Math.pow(Math.max(0, Math.sin(t * s.g + s.gp)), 2) + 0.15 * Math.max(0, Math.sin(t * s.g * 2.7 + s.gp * 1.9));
         const n = 0.55 * Math.sin(t * s.f[0] + s.p[0]) + 0.3 * Math.sin(t * s.f[1] + s.p[1]) + 0.15 * Math.sin(t * s.f[2] + s.p[2]);
         const lean = Math.sin(t * s.f[0] * 0.37 + s.p[1]) * gust;
         const flick = n * gust;
@@ -136,8 +137,9 @@ const stopTop = (i: number) => INTRO + HOLD + ENTER + i; // scroll position (in 
 
 // Scroll-driven values computed in JS. Motion would otherwise hand plain opacity/transform ranges to the
 // browser's native ScrollTimeline, which tracks the page instead of this inner scroller.
+// Each movement eases in and out of its range rather than running at a constant rate.
 function useRange<T extends number | string>(p: MotionValue<number>, input: number[], output: T[]) {
-  return useTransform(() => transform(p.get(), input, output) as T);
+  return useTransform(() => transform(p.get(), input, output, { ease: easeInOut }) as T);
 }
 
 const ease = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
@@ -150,6 +152,21 @@ export default function Home() {
   const y = () => scrollY.get() / vh.current;
   const enter = useTransform(() => Math.min(1, Math.max(0, (y() - INTRO - HOLD) / ENTER))); // hall → wall
   const stop = useTransform(() => y() - INTRO - HOLD - ENTER); // which view is in front of the visitor
+  // What the first two screens (and the hand-off into the gallery) draw from: the same progress, smoothed, so the
+  // scene glides on and settles after the wheel or finger stops instead of moving in lockstep with it. Scroll
+  // snapping and the gallery walk keep using the exact values above.
+  const SMOOTH = { stiffness: 60, damping: 20, restDelta: 0.0001 };
+  const ps = useSpring(p, SMOOTH);
+  const es = useSpring(enter, SMOOTH);
+  // A jump (opening a #link, a resize re-placing the page) lands at once rather than gliding through the foyer.
+  const lastY = useRef(0);
+  useMotionValueEvent(scrollY, "change", (v) => {
+    if (Math.abs(v - lastY.current) > 0.9 * vh.current) {
+      ps.jump(p.get());
+      es.jump(enter.get());
+    }
+    lastY.current = v;
+  });
   const size = useMotionValue({ width: 1280, height: 800 }); // same on server and first client render
   const [views, setViews] = useState<View[]>(() => viewsFor(1280, 800));
   const TOTAL = stopTop(views.length - 1) + 1;
@@ -366,24 +383,39 @@ export default function Home() {
   }, [size]);
 
   // Foyer: the title leaves, then the scene separates into its layers.
-  const titleOpacity = useRange(p, [0, 0.1], [1, 0]);
-  const titleY = useRange(p, [0, 0.12], [0, -70]);
-  const cueOpacity = useRange(p, [0, 0.04], [1, 0]);
-  const leftX = useRange(p, [0.02, 0.4], ["0%", "-115%"]);
-  const leftRotate = useRange(p, [0.02, 0.4], [0, -6]);
-  const rightX = useRange(p, [0.02, 0.4], ["0%", "115%"]);
-  const rightRotate = useRange(p, [0.02, 0.4], [0, 6]);
-  const cherubY = useRange(p, [0.02, 0.4], ["0%", "115%"]);
-  const layerScale = useRange(p, [0.02, 0.4], [1, 1.12]);
-  const skyScale = useRange(p, [0, 0.6], [1, 1.5]);
-  const skyDim = useRange(p, [0, 0.25, 0.55], [0, 0.55, 0.92]);
-  const foyerOpacity = useRange(p, [0.6, 0.68], [1, 0]);
+  const titleOpacity = useRange(ps, [0, 0.1], [1, 0]);
+  const titleY = useRange(ps, [0, 0.12], [0, -70]);
+  const cueOpacity = useRange(ps, [0, 0.04], [1, 0]);
+  const leftX = useRange(ps, [0.02, 0.3], ["0%", "-160%"]);
+  const leftRotate = useRange(ps, [0.02, 0.3], [0, -6]);
+  const rightX = useRange(ps, [0.02, 0.3], ["0%", "160%"]);
+  const rightRotate = useRange(ps, [0.02, 0.3], [0, 6]);
+  const cherubY = useRange(ps, [0.02, 0.3], ["0%", "175%"]);
+  // The middle depth (flower bank and the two flower cascades) leaves later and travels less: the scene peels away
+  // front to back instead of all at once.
+  const midLeftX = useRange(ps, [0.08, 0.46], ["0%", "-110%"]);
+  const midRightX = useRange(ps, [0.08, 0.46], ["0%", "110%"]);
+  const midLeftRotate = useRange(ps, [0.08, 0.46], [0, -4]);
+  const midRightRotate = useRange(ps, [0.08, 0.46], [0, 4]);
+  const bankY = useRange(ps, [0.08, 0.48], ["0%", "90%"]);
+  // Walking forward into the scene: the nearer a layer, the more it grows, and as it passes the camera it softens
+  // out of focus. The sky, furthest away, barely changes. (No blur at rest, so the opening frame stays crisp.)
+  const midScale = useRange(ps, [0.08, 0.48], [1, 1.3]);
+  const layerScale = useRange(ps, [0.02, 0.3], [1, 1.6]);
+  const skyScale = useRange(ps, [0, 0.6], [1, 1.1]);
+  const frontBlurPx = useRange(ps, [0.04, 0.3], [0, 10]);
+  const midBlurPx = useRange(ps, [0.1, 0.48], [0, 4]);
+  const frontBlur = useTransform(() => (frontBlurPx.get() > 0.05 ? `blur(${frontBlurPx.get()}px)` : "none"));
+  const midBlur = useTransform(() => (midBlurPx.get() > 0.05 ? `blur(${midBlurPx.get()}px)` : "none"));
+  const skyDim = useRange(ps, [0, 0.25, 0.55], [0, 0.55, 0.92]);
+  const foyerOpacity = useRange(ps, [0.6, 0.68], [1, 0]);
 
   // Each layer drifts against the pointer by its depth, so the foyer reads as a deep, layered scene.
   const mx = useSpring(0, { stiffness: 40, damping: 20 });
   const my = useSpring(0, { stiffness: 40, damping: 20 });
   const drift = (depth: number) => () => `translate(${-mx.get() * depth}%, ${-my.get() * depth}%)`;
   const skyDrift = useTransform(drift(0.6));
+  const midDrift = useTransform(drift(1));
   const sideDrift = useTransform(drift(1.4));
   const frontDrift = useTransform(drift(2.2));
   useEffect(() => {
@@ -397,9 +429,9 @@ export default function Home() {
   }, [mx, my, reduce]);
 
   // Portal into the hall.
-  const hallScale = useRange(p, [0.12, 0.7], [1.2, 1]);
+  const hallScale = useRange(ps, [0.12, 0.7], [1.2, 1]);
   const radius = useTransform(() => {
-    const v = p.get(), { r, max } = live.current, rim = r * hallScale.get();
+    const v = ps.get(), { r, max } = live.current, rim = r * hallScale.get();
     if (v <= 0.12) return 0;
     if (v < 0.35) return rim * ease((v - 0.12) / 0.23);
     if (v < 0.45) return rim;
@@ -408,10 +440,10 @@ export default function Home() {
   });
   const clipPath = useTransform(() => `circle(${radius.get()}px at ${live.current.x}px ${live.current.y}px)`);
   const dustCenter = useCallback(() => live.current, []);
-  const hallOpacity = useTransform(() => 1 - enter.get());
+  const hallOpacity = useTransform(() => 1 - es.get());
   // The welcome's own cue: appears once the welcome has settled, leaves as the first wing arrives.
-  const welcomeCue = useTransform(() => Math.min(1, Math.max(0, (p.get() - 0.9) / 0.1)) * Math.max(0, 1 - enter.get() * 4));
-  const hallLeave = useTransform(() => 1 + 0.25 * enter.get());
+  const welcomeCue = useTransform(() => Math.min(1, Math.max(0, (ps.get() - 0.9) / 0.1)) * Math.max(0, 1 - es.get() * 4));
+  const hallLeave = useTransform(() => 1 + 0.25 * es.get());
 
   return (
     <main ref={scroller} tabIndex={-1} className="fixed inset-0 overflow-y-auto overscroll-none outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -429,18 +461,33 @@ export default function Home() {
               </motion.div>
             </motion.div>
 
+            {/* Middle depth, between the sky and the pieces in front: a low flower bank and a flower cascade either side. At
+                rest they sit mostly behind the front pieces (their cut edges past the screen's edge); as those leave, these
+                are revealed and follow more slowly. */}
+            <motion.div className="absolute inset-0" style={{ transform: midDrift }}>
+              <motion.div className="absolute -bottom-[14dvh] -left-[4vw] w-[108vw] origin-bottom portrait:-bottom-[4dvh] portrait:-left-[40vw] portrait:w-[180vw]" style={{ y: bankY, scale: midScale, filter: midBlur }}>
+                <Image src={`${LAYERS}/bank.webp${V}`} alt="" width={1536} height={634} unoptimized className="h-auto w-full" />
+              </motion.div>
+              <motion.div className="absolute -bottom-[3dvh] -left-[4vw] h-[min(100dvh,170vw)] origin-bottom-left portrait:-left-[6vw] portrait:h-[52dvh]" style={{ x: midLeftX, rotate: midLeftRotate, scale: midScale, filter: midBlur }}>
+                <Image src={`${LAYERS}/midleft.webp${V}`} alt="" width={572} height={1521} unoptimized className="h-full w-auto max-w-none" />
+              </motion.div>
+              <motion.div className="absolute -right-[4vw] -bottom-[3dvh] h-[min(100dvh,170vw)] origin-bottom-right portrait:-right-[6vw] portrait:h-[52dvh]" style={{ x: midRightX, rotate: midRightRotate, scale: midScale, filter: midBlur }}>
+                <Image src={`${LAYERS}/midright.webp${V}`} alt="" width={614} height={1534} unoptimized className="h-full w-auto max-w-none" />
+              </motion.div>
+            </motion.div>
+
             {/* Layers bleed past the screen edges further than the pointer drift can move them, so their cut edges never show. */}
             <motion.div className="absolute inset-0" style={{ transform: sideDrift }}>
-              <motion.div className="absolute -bottom-[4dvh] -left-[4vw] h-[min(108dvh,180vw)] origin-bottom-left portrait:h-[62dvh] portrait:-translate-x-[22%]" style={{ x: leftX, rotate: leftRotate, scale: layerScale }}>
+              <motion.div className="absolute -bottom-[4dvh] -left-[4vw] h-[min(108dvh,180vw)] origin-bottom-left portrait:h-[62dvh] portrait:-translate-x-[22%]" style={{ x: leftX, rotate: leftRotate, scale: layerScale, filter: frontBlur }}>
                 <Image src={`${LAYERS}/left.webp${V}`} alt="" width={864} height={1536} unoptimized className="h-full w-auto max-w-none" />
               </motion.div>
-              <motion.div className="absolute -right-[4vw] -bottom-[4dvh] h-[min(108dvh,240vw)] origin-bottom-right portrait:h-[62dvh] portrait:translate-x-[18%]" style={{ x: rightX, rotate: rightRotate, scale: layerScale }}>
+              <motion.div className="absolute -right-[4vw] -bottom-[4dvh] h-[min(108dvh,240vw)] origin-bottom-right portrait:h-[62dvh] portrait:translate-x-[18%]" style={{ x: rightX, rotate: rightRotate, scale: layerScale, filter: frontBlur }}>
                 <Image src={`${LAYERS}/right.webp${V}`} alt="" width={621} height={1536} unoptimized className="h-full w-auto max-w-none" />
               </motion.div>
             </motion.div>
 
             <motion.div className="absolute inset-0" style={{ transform: frontDrift }}>
-              <motion.div className="absolute -bottom-[5dvh] left-1/2 w-[min(62vw,110dvh)] -translate-x-1/2 origin-bottom portrait:w-[min(170vw,120dvh)]" style={{ y: cherubY, scale: layerScale }}>
+              <motion.div className="absolute -bottom-[5dvh] left-1/2 w-[min(62vw,110dvh)] -translate-x-1/2 origin-bottom portrait:w-[min(170vw,120dvh)]" style={{ y: cherubY, scale: layerScale, filter: frontBlur }}>
                 <Image src={`${LAYERS}/cherub.webp${V}`} alt="" width={1454} height={694} unoptimized className="h-auto w-full" />
               </motion.div>
             </motion.div>
@@ -461,24 +508,25 @@ export default function Home() {
               initial={{ opacity: 0, y: 16, filter: "blur(8px)" }}
               animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
               transition={{ duration: 1.6, delay: 0.5, ease: [0.2, 0.7, 0.2, 1] }}
-              // One lockup sized in ems of CANVAS, like an engraved title: everything scales together.
-              className="flex flex-col items-center font-display text-[clamp(2.3rem,min(10.5vw,9.2dvh),7.4rem)] leading-none text-parchment uppercase squat:flex-row squat:items-baseline squat:gap-[0.25em] squat:text-[8dvh]"
+              // One lockup sized in ems of CANVAS, like an engraved title: everything scales together. Proportions from the
+              // Figma "final type" frame, where CANVAS is 88.9px on a 1440×900 screen; it grows and shrinks with the screen.
+              className="flex flex-col items-center font-display text-[clamp(2.5rem,min(11.27vw,9.87dvh),7.95rem)] leading-none text-parchment uppercase squat:flex-row squat:items-baseline squat:gap-[0.25em] squat:text-[8dvh]"
             >
-              <span className="mb-[0.06em] pl-[0.32em] text-[0.4em] tracking-[0.32em] squat:mb-0 squat:pl-0 squat:text-[0.6em]">The</span>
+              <span className="mb-[0.237em] pl-[0.28em] text-[0.2138em] leading-[1.5] font-bold tracking-[0.28em] opacity-85 squat:mb-0 squat:pl-0 squat:text-[0.45em]">The</span>
               {/* The script just kisses the top of CANVAS so the two read as one lockup without the letters colliding. */}
-              <span className="relative z-10 -mb-[0.34em] font-script text-[1.45em] leading-[1.1] tracking-normal normal-case squat:mb-0 squat:text-[1.3em]">
+              <span className="relative z-10 -mb-[0.415em] font-script leading-[1.1] tracking-normal normal-case squat:mb-0 squat:text-[1.3em]">
                 Living
               </span>
-              <span className="pl-[0.14em] tracking-[0.14em] text-parchment/90 squat:text-[1em]">Canvas</span>
+              <span className="font-caps leading-[1.1] tracking-normal squat:text-[1em]">Canvas</span>
             </motion.h1>
-            <motion.div initial={{ opacity: 0, scaleX: 0.6 }} animate={{ opacity: 0.85, scaleX: 1 }} transition={{ duration: 1.4, delay: 0.9, ease: [0.2, 0.7, 0.2, 1] }} className="mt-[2dvh] squat:hidden">
+            <motion.div initial={{ opacity: 0, scaleX: 0.6 }} animate={{ opacity: 0.85, scaleX: 1 }} transition={{ duration: 1.4, delay: 0.9, ease: [0.2, 0.7, 0.2, 1] }} className="mt-[1.05dvh] squat:hidden">
               <Divider />
             </motion.div>
             <motion.p
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.85 }}
               transition={{ duration: 1.2, delay: 1 }}
-              className="mt-[1.4dvh] font-display text-[clamp(14px,1.35vw,19px)] font-medium tracking-[0.28em] text-parchment uppercase squat:hidden"
+              className="mt-[0.3dvh] pl-[0.333em] font-display text-[clamp(14px,1.35vw,19px)] font-bold tracking-[0.333em] text-parchment uppercase squat:hidden"
             >
               A museum of voices
             </motion.p>
@@ -515,12 +563,12 @@ export default function Home() {
             <motion.div className="absolute inset-0" style={{ scale: hallScale, transformOrigin: geo ? `${geo.x}px ${geo.y}px` : "50% 42%" }}>
               <Hall />
             </motion.div>
-            {geo && <Welcome p={p} geo={geo} />}
+            {geo && <Welcome p={ps} geo={geo} />}
           </motion.div>
           <PortalDust radius={radius} center={dustCenter} />
 
           {/* ---- The four wings ---- */}
-          <WingWalk stop={stop} enter={enter} size={size} views={views} current={current} goTo={goTo} onEnter={enterExhibit} walking={walking} />
+          <WingWalk stop={stop} enter={es} size={size} views={views} current={current} goTo={goTo} onEnter={enterExhibit} walking={walking} />
 
           <div className="absolute top-[max(env(safe-area-inset-top),clamp(12px,2.5dvh,28px))] right-[max(env(safe-area-inset-right),clamp(16px,3vw,48px))] z-10">
             <SoundToggle hint />
@@ -550,10 +598,11 @@ function Welcome({ p, geo }: { p: MotionValue<number>; geo: Geo }) {
         className="text-glow absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center font-display leading-none text-parchment uppercase"
         style={{ left: x, top: cy, width: r * 1.7, fontSize: size, opacity, y }}
       >
-        <span className="relative z-10 -mb-[0.26em] font-script text-[1.6em] leading-[1.1] tracking-normal normal-case">
+        {/* The same lockup as the first page's title: script and capitals the same size, the script resting on the caps. */}
+        <span className="relative z-10 -mb-[0.415em] font-script text-[0.8em] leading-[1.1] tracking-normal normal-case">
           Welcome
         </span>
-        <span className="pl-[0.14em] text-[0.62em] tracking-[0.14em] text-parchment/90">To the Gallery</span>
+        <span className="font-caps text-[0.8em] leading-[1.1] tracking-normal">To the Gallery</span>
       </motion.h2>
     </>
   );

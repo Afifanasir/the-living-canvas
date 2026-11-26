@@ -21,7 +21,7 @@ export default function CarvedFrame({ w, h, rail, className = "", style }: Props
         width: w,
         height: h,
         borderWidth: `${CY * k}px ${CX * k}px`,
-        borderImage: `url(/frames/frame-source.webp) ${CY} ${CX} round`,
+        borderImage: `url(/frames/frame-source-v2.webp) ${CY} ${CX} round`,
         ...style,
       }}
     />
