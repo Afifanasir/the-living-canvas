@@ -19,14 +19,14 @@ import AudioScene from "@/components/AudioScene";
 import CarvedFrame from "@/components/CarvedFrame";
 import Painting, { overscan, shown } from "@/components/Painting";
 import SoundToggle from "@/components/SoundToggle";
-import { exhibits, periods, type Exhibit, type Technique } from "@/content/gallery";
+import { periods, type Exhibit, type Technique } from "@/content/gallery";
 import { speak, stopVoice, useAudio, voiceTime, warm } from "@/lib/audio";
 import { cueAt, sentences } from "@/lib/subtitles";
 import { hang, type Hang, type Rect } from "@/lib/hang";
 
-// A move between rooms: set as the old room finishes leaving, read by the new one as it opens.
-// dir: 1 walking right (next), -1 left. far: into another wing (the corridor walk); else a slight slide along the wall.
-let travel: { dir: 1 | -1; far: boolean; at: number } | null = null;
+// A move between rooms (the fallback glide, where the browser has no view transitions): set as the old room finishes
+// leaving, read by the new one as it opens. dir: 1 moving right (next), -1 left.
+let travel: { dir: 1 | -1; at: number } | null = null;
 // The next room's painting, decoded in the background while the old room glides out, so its first frame doesn't stop
 // to decode a large image mid-glide. Kept here so the decoded copy stays cached for the room that shows it.
 const decoded = new Map<string, HTMLImageElement>();
@@ -41,7 +41,7 @@ function predecode(url: string): Promise<unknown> {
 }
 // Resolves the browser's view transition once the next room is on the page (see walkTo).
 let slideReady: (() => void) | null = null;
-const WALK = { far: { out: 0.6, in: 0.85, x: 34 }, near: { out: 0.42, in: 0.42, x: 4 } };
+const WALK = { out: 0.42, in: 0.42, x: 4 }; // the fallback glide: seconds out, seconds in, how far (vw)
 
 export default function ExhibitRoom({
   exhibit,
@@ -53,76 +53,61 @@ export default function ExhibitRoom({
   next: string;
 }) {
   const [loupe, setLoupe] = useState(false);
-  // The walk between rooms. p runs from -1 to 1: 0 is standing in the room; ±1 is out of it, on that side, deep in
-  // the archway between. The leaving room plays 0 → ∓1, the arriving one ±1 → 0, so the two halves meet in the dark.
+  // Moving between rooms: every move (within a wing or into the next) is the same short slide and cross-fade, played
+  // by the browser as a view transition (walkTo). Where that isn't available, a glide: p runs from -1 to 1, 0 standing
+  // in the room; the leaving room plays 0 → ∓1, the arriving one ±1 → 0, as one continuous movement.
   const router = useRouter();
   const reduceMotion = useReducedMotion();
-  // A room opened by a walk starts where the walk left off (not at rest for a frame first).
+  // A room opened by a glide starts where the glide left off (not at rest for a frame first).
   const p = useMotionValue(travel ? travel.dir : 0);
-  const far = useMotionValue(travel && !travel.far ? 0 : 1); // 1 walking into another wing, 0 sliding along the same wall
   const roomEl = useRef<HTMLDivElement>(null);
   const walking = useRef(false);
-  const roomX = useTransform(() => `${p.get() * WALK[far.get() ? "far" : "near"].x}vw`);
-  // Two footsteps' worth of bob across a walk into another wing; none for the slide along the same wall.
-  const roomY = useTransform(() => `${far.get() ? -Math.abs(Math.sin(p.get() * Math.PI * 2)) * 0.6 : 0}dvh`);
-  const roomFilter = useTransform(() => {
-    const a = Math.abs(p.get());
-    return far.get() ? `blur(${a * 6}px) brightness(${1 - a * 0.8})` : `brightness(${1 - a * 0.35})`; // dimming only: a blur here redraws the whole new room each frame
-  });
-  const archX = useTransform(() => {
-    const v = p.get();
-    return `${(v <= 0 ? 1 + v : v - 1) * 100}vw`;
-  });
+  const roomX = useTransform(() => `${p.get() * WALK.x}vw`);
+  const roomFilter = useTransform(() => `brightness(${1 - Math.abs(p.get()) * 0.35})`);
   useLayoutEffect(() => {
     const t = travel;
     // Cleared a beat later, not now: this can run again as the new room settles (Next shows the page twice on
-    // arrival, and React runs effects twice in development), and a run without it would cut the walk short.
+    // arrival, and React runs effects twice in development), and a run without it would cut the glide short.
     const clear = setTimeout(() => travel === t && (travel = null));
     walking.current = false;
-    // A same-wing slide waits for this room's painting to be decoded before the browser plays it, so the first
-    // frames don't stop to decode it mid-slide. (Drawing is paused while it waits, so no animation frames: a timer.)
+    // The slide waits for this room's painting to be decoded before the browser plays it, so the first frames don't
+    // stop to decode it mid-slide. (Drawing is paused while it waits, so no animation frames: a timer.)
     if (slideReady) {
       const done = slideReady;
       slideReady = null;
       Promise.all([predecode(`/exhibits/${exhibit.slug}/base.webp`), new Promise((ok) => setTimeout(ok, 30))]).then(done);
     }
     if (t) {
-      far.set(t.far ? 1 : 0);
       p.set(t.dir);
       // Motion writes new values on its next frame; place the room now, so its first frame is already in position.
-      const w = WALK[t.far ? "far" : "near"], el = roomEl.current;
-      if (el) el.style.transform = `translateX(${t.dir * w.x}vw)`;
+      if (roomEl.current) roomEl.current.style.transform = `translateX(${t.dir * WALK.x}vw)`;
     }
-    // Arrived by a walk, or shown again mid-walk or after leaving by one: walk the rest of the way in.
-    // Along the same wall the two halves are one glide: the old room speeds up into the swap (sine ease-in) and the
-    // new one carries on at the same speed, slowing to rest (sine ease-out, same length). The moment the new room
-    // took to open is skipped rather than shown as a pause, so the glide never stalls.
-    const near = !far.get();
-    const a = animate(p, 0, { duration: p.get() ? WALK[near ? "near" : "far"].in : 0, ease: near ? [0.61, 1, 0.88, 1] : [0.22, 1, 0.36, 1] });
-    // While a room walks in, its painting's depth view waits (components/Painting.tsx), so nothing heavy lands mid-walk.
+    // Arrived by a glide (or shown again mid-glide): the old room sped up into the swap and this one carries on at
+    // the same speed, slowing to rest; the moment it took to open is skipped rather than shown as a pause.
+    const a = animate(p, 0, { duration: p.get() ? WALK.in : 0, ease: [0.61, 1, 0.88, 1] });
+    // While a room glides in, its painting's depth view waits (components/Painting.tsx), so nothing heavy lands mid-glide.
     const root = document.documentElement;
     if (p.get()) {
       root.dataset.walking = "1";
       a.then(() => delete root.dataset.walking);
     }
-    if (t && near) a.time = Math.min((performance.now() - t.at) / 1000, WALK.near.in * 0.4);
+    if (t) a.time = Math.min((performance.now() - t.at) / 1000, WALK.in * 0.4);
     return () => {
       a.stop();
       clearTimeout(clear);
       delete root.dataset.walking;
     };
-  }, [p, far, exhibit.period, exhibit.slug]);
+  }, [p, exhibit.slug]);
   const walkTo = (e: React.MouseEvent, slug: string, dir: 1 | -1) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return; // a new tab opens as usual
     e.preventDefault();
     if (walking.current) return;
     walking.current = true;
     if (reduceMotion) return router.push(`/exhibit/${slug}`);
-    const isFar = exhibits.find((x) => x.slug === slug)?.period !== exhibit.period;
-    // Along the same wall: a view transition. The browser keeps a picture of this room, builds the next one out of
-    // sight, then slides and cross-fades between the two pictures on the graphics card, so nothing the new room does
-    // while it opens can make the movement stutter. (Directions and timing: globals.css, "room".)
-    if (!isFar && document.startViewTransition) {
+    // A view transition: the browser keeps a picture of this room, builds the next one out of sight, then slides and
+    // cross-fades between the two pictures on the graphics card, so nothing the new room does while it opens can make
+    // the movement stutter. (Directions and timing: globals.css, "room".)
+    if (document.startViewTransition) {
       const root = document.documentElement;
       root.dataset.walk = dir > 0 ? "next" : "prev";
       const vt = document.startViewTransition(
@@ -139,14 +124,12 @@ export default function ExhibitRoom({
       });
       return;
     }
-    far.set(isFar ? 1 : 0);
-    // Into another wing the walk gathers pace into the dark; along the same wall it gathers pace into a light dip, so
-    // the painting changes mid-glide while the room is slightly dimmed and soft rather than as a visible cut.
+    // No view transitions: the same slide as a glide, gathering pace into a light dip where the painting changes.
     const ready = predecode(`/exhibits/${slug}/base.webp`);
-    const glide = animate(p, -dir, { duration: WALK[isFar ? "far" : "near"].out, ease: isFar ? [0.55, 0, 0.75, 0.2] : [0.12, 0, 0.39, 0] });
+    const glide = animate(p, -dir, { duration: WALK.out, ease: [0.12, 0, 0.39, 0] });
     // Hand over once the glide is done and the painting decoded (never waiting more than a moment for it).
     Promise.all([glide, Promise.race([ready, new Promise((ok) => setTimeout(ok, 250))])]).then(() => {
-      travel = { dir, far: isFar, at: performance.now() };
+      travel = { dir, at: performance.now() };
       router.push(`/exhibit/${slug}`);
     });
   };
@@ -457,7 +440,7 @@ export default function ExhibitRoom({
     <>
     <main className={`fixed inset-0 overflow-clip bg-ink ${depth && !loupe ? "cursor-grab touch-none active:cursor-grabbing" : ""}`}>
       {/* Everything in the room walks; the screen's edge stays put, so the wall just past it slides into view. */}
-      <motion.div ref={roomEl} className="absolute inset-0 [view-transition-name:room]" style={{ x: roomX, y: roomY, filter: roomFilter }}>
+      <motion.div ref={roomEl} className="absolute inset-0 [view-transition-name:room]" style={{ x: roomX, filter: roomFilter }}>
       <AudioScene music={`/audio/music/${exhibit.slug}.mp3`} />{" "}
       {/* its own piece, looping its slice while the visitor stays */}
       {/* The wing's exhibit room: the same walls, rail and floor as the gallery, one spotlight on the painting. */}
@@ -706,14 +689,14 @@ export default function ExhibitRoom({
                 </div>
               </div>
 
-              {/* The clue hunt: a small button in the gallery's own furniture (dark wood, a thin gilt edge, gilt lettering,
-                  like the room's arrows and sound button), set into the foot of the plate. Outside the text, so it never
+              {/* The clue hunt: a small button that is part of the plate itself (the brass shows through), outlined and
+                  lettered in the plate's own dark engraving ink. Set at the foot of the plate, outside the text, so it never
                   scrolls out of sight on a phone. */}
               <button
                 onClick={toggleLoupe}
                 aria-pressed={loupe}
                 aria-keyshortcuts="L"
-                className={`mx-auto mt-1 mb-3 flex shrink-0 items-center gap-1.5 rounded-sm px-3.5 py-1.5 font-serif text-[12px] font-semibold tracking-[0.18em] uppercase ring-1 shadow-[inset_0_1px_0_rgb(255_226_160/0.18),0_2px_6px_-2px_rgb(0_0_0/0.6)] transition duration-300 ${loupe ? "bg-[#3a2816] text-[#f6dfa4] ring-gilt" : "bg-[#24180e] text-[#e6c98a] ring-gilt/60 hover:bg-[#33230f] hover:text-[#f6dfa4] hover:ring-gilt hover:shadow-[inset_0_1px_0_rgb(255_226_160/0.25),0_0_12px_-2px_rgb(201_164_92/0.7)]"}`}
+                className={`mx-auto mt-1 mb-3 flex shrink-0 items-center gap-1.5 rounded-sm px-3.5 py-1.5 font-serif text-[12px] font-semibold tracking-[0.18em] text-[#33261a] uppercase ring-1 transition duration-300 ${loupe ? "bg-[rgb(58_42_24/0.12)] ring-[#33261a]" : "ring-[#33261a]/75 hover:bg-[rgb(58_42_24/0.08)] hover:ring-[#33261a]"}`}
               >
                 <LoupeIcon />
                 {loupe ? "Put the glass away" : "Find clues"}
@@ -795,12 +778,6 @@ export default function ExhibitRoom({
       <RoomArrow side="right" href={`/exhibit/${next}`} onClick={(e) => walkTo(e, next, 1)} />
       </motion.div>
     </main>
-    {/* The archway: a dark wall edge close to the camera (so out of focus), crossing the view on a walk between wings. */}
-    <motion.div
-      aria-hidden
-      className="pointer-events-none fixed inset-y-0 left-0 z-50 w-screen blur-md [background:linear-gradient(90deg,transparent,rgb(9_6_4/0.96)_24%,#050302_50%,rgb(9_6_4/0.96)_76%,transparent)]"
-      style={{ x: archX, opacity: far }}
-    />
     </>
   );
 }
