@@ -148,3 +148,9 @@ html[data-walk="prev"]::view-transition-new(room) { animation-name: room-arrive-
 @keyframes room-leave-right { to { transform: translateX(4vw); opacity: 0; } }
 @keyframes room-arrive-right { from { transform: translateX(4vw); opacity: 0; } }
 @keyframes room-arrive-left { from { transform: translateX(-4vw); opacity: 0; } }
+
+/* The foyer's clouds (and their reflection in the mirror), drifting slowly from side to side. */
+@keyframes cloud-drift {
+  from { transform: translateX(-3%); }
+  to { transform: translateX(3%); }
+}

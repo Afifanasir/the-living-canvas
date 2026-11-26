@@ -613,10 +613,11 @@ export default function ExhibitRoom({
           )}
 
           {/* The wall plate, hung like the wings' panels in the gallery: the same carved gilt moulding around dark wood
+              (its straight sides stretched as one run, not repeated: repeats met at a visible change of light)
               (cut from the gallery room, scripts/panel-frame.ts), and inside it the brass plate, everything engraved,
               its two controls as small brass buttons. */}
           <motion.aside
-            className="absolute flex flex-col [border-image-repeat:round] [border-image-slice:46_fill] [border-image-source:url(/rooms/panel-frame.webp)] [border-style:solid] [border-width:clamp(8px,0.8vw,14px)] px-[clamp(7px,0.75vw,13px)] py-[clamp(5px,0.5vw,9px)] shadow-[0_10px_24px_-8px_rgb(0_0_0/0.8)]"
+            className="absolute flex flex-col [border-image-repeat:stretch] [border-image-slice:46_fill] [border-image-source:url(/rooms/panel-frame.webp)] [border-style:solid] [border-width:clamp(8px,0.8vw,14px)] px-[clamp(7px,0.75vw,13px)] py-[clamp(5px,0.5vw,9px)] shadow-[0_10px_24px_-8px_rgb(0_0_0/0.8)]"
             // Landscape: every painting's plate is the same size (fixed width and height, up to the wall's height), hung
             // centred on the painting's height; its text sits centred inside.
             // It steps out of view as the visitor steps into the painting.
@@ -689,14 +690,15 @@ export default function ExhibitRoom({
                 </div>
               </div>
 
-              {/* The clue hunt: a small button that is part of the plate itself (the brass shows through), outlined and
-                  lettered in the plate's own dark engraving ink. Set at the foot of the plate, outside the text, so it never
+              {/* The clue hunt: a small button that is part of the plate itself (the brass shows through), its outline cut
+                  into the brass like the groove beside "the moment" (a dark cut with a light catch along its edge) and
+                  its lettering engraved like the rest of the plate. A very light shade of the brass. Set at the foot of the plate, in line with the text's left edge, outside the text, so it never
                   scrolls out of sight on a phone. */}
               <button
                 onClick={toggleLoupe}
                 aria-pressed={loupe}
                 aria-keyshortcuts="L"
-                className={`mx-auto mt-1 mb-3 flex shrink-0 items-center gap-1.5 rounded-sm px-3.5 py-1.5 font-serif text-[12px] font-semibold tracking-[0.18em] text-[#33261a] uppercase ring-1 transition duration-300 ${loupe ? "bg-[rgb(58_42_24/0.12)] ring-[#33261a]" : "ring-[#33261a]/75 hover:bg-[rgb(58_42_24/0.08)] hover:ring-[#33261a]"}`}
+                className={`engraved mt-1 mb-3 ml-1 flex shrink-0 cursor-pointer self-start items-center gap-1.5 rounded-sm border border-[rgb(58_42_24/0.5)] px-3.5 py-1.5 font-serif text-[12px] font-semibold tracking-[0.18em] text-[#33261a] uppercase shadow-[inset_1px_1px_0_rgb(255_250_236/0.55),1px_1px_0_rgb(255_250_236/0.55),inset_0_1px_2px_rgb(58_42_24/0.12)] transition duration-300 ${loupe ? "bg-[rgb(58_42_24/0.14)] border-[rgb(58_42_24/0.7)]" : "bg-[rgb(58_42_24/0.06)] hover:bg-[rgb(58_42_24/0.1)] hover:border-[rgb(58_42_24/0.7)]"}`}
               >
                 <LoupeIcon />
                 {loupe ? "Put the glass away" : "Find clues"}

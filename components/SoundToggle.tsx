@@ -42,7 +42,7 @@ export default function SoundToggle({ hint = false }: { hint?: boolean }) {
         // A callout hanging from the button, its arrow pointing up at it, bobbing gently so the eye finds it.
         <button
           onClick={() => unlock()}
-          className="relative mt-4 animate-[nudge_2.2s_ease-in-out_infinite] cursor-pointer rounded-xl bg-[rgb(14_9_6/0.78)] px-4 py-2.5 text-right shadow-[0_8px_24px_rgb(0_0_0/0.55),0_0_18px_rgb(201_164_92/0.25)] ring-1 ring-gilt/60 backdrop-blur-sm"
+          className="relative mt-4 animate-[nudge_2.2s_ease-in-out_infinite] cursor-pointer rounded-xl bg-[rgb(14_9_6/0.86)] px-4 py-2.5 text-right shadow-[0_8px_24px_rgb(0_0_0/0.55),0_0_18px_rgb(201_164_92/0.25)] ring-1 ring-gilt/60"
         >
           <span aria-hidden className="absolute -top-[6px] right-[15px] size-3 rotate-45 border-t border-l border-gilt/60 bg-[rgb(14_9_6/0.78)]" />
           <span className="block font-display text-[clamp(12px,1vw,14px)] font-semibold tracking-[0.2em] whitespace-nowrap text-[#f3e3bd] uppercase">Turn on the sound</span>

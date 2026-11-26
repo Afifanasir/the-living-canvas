@@ -70,7 +70,90 @@ function addMoments(m: Moments, data: Buffer, w: number, h: number) {
 }
 const meanSd = (m: Moments) => m.sum.map((s, c) => [s / m.n, Math.sqrt(m.sq[c] / m.n - (s / m.n) ** 2)]);
 const reference = moments(); // filled from the three original layers as they are processed
-const MATCH = new Set(["bank", "midleft", "midright"]);
+const MATCH = new Set(["bank", "midleft", "midright", "nearleft", "nearright"]);
+
+// ---- The mirror's glass ------------------------------------------------------------------------------------
+// The mirror in the right-hand cluster was painted with its own hot orange sunset, unlike the scene's sky, so it never
+// read as a reflection. Its glass is cut out (made transparent) and the page shows the real, drifting sky behind it
+// (app/page.tsx, "the mirror"), so the reflection always matches the sky and moves with its clouds. The glass: an
+// oval left of the bust's profile (traced by hand: the lit face is too close to the clouds' colour to separate by
+// colour), the foliage in front of it kept (traced by hand too). Coordinates are in the source image (raw/foyer/layer-right.png); the page uses the same oval.
+export const MIRROR = { cx: 499, cy: 372, rx: 124, ry: 232 };
+// The bust's outline as [y, x] in the source image: hair, brow, nose, lips, chin, the neck, then the drape.
+const PROFILE: [number, number][] = [[0, 603], [158, 603], [170, 583], [185, 563], [200, 548], [215, 542], [240, 539], [300, 537], [330, 530], [352, 525], [365, 541], [380, 547], [405, 554], [418, 563], [428, 598], [435, 621], [510, 627], [525, 630], [545, 603], [575, 573], [600, 543], [620, 528], [700, 528]];
+const profileX = (y: number) => {
+  for (let i = 1; i < PROFILE.length; i++) {
+    const [y0, x0] = PROFILE[i - 1], [y1, x1] = PROFILE[i];
+    if (y <= y1) return x0 + ((x1 - x0) * (y - y0)) / (y1 - y0);
+  }
+  return PROFILE[PROFILE.length - 1][1];
+};
+// Foliage in front of the glass, traced by hand as [x, y] polygons in the source image (kept, not cut away).
+const FOLIAGE: [number, number][][] = [
+  [[565, 452], [598, 428], [635, 425], [639, 527], [588, 516], [573, 486]] /* neck foliage */,
+  [[526, 572], [541, 535], [583, 511], [611, 518], [627, 530], [575, 561], [543, 578]] /* large leaf */,
+  [[424, 603], [436, 558], [479, 546], [483, 576], [465, 605]] /* leaves at the bottom left */,
+  [[484, 607], [491, 576], [513, 578], [513, 608]] /* rose bud */,
+];
+const inside = (x: number, y: number, poly: [number, number][]) => {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+};
+const CLEAR = 0.5; // share of the painted reflection cleared away
+async function clearGlass(data: Buffer, w: number, h: number) {
+  const mask = Buffer.alloc(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x, i = p * 4;
+      // The glass is only partly cleared: about half of the painted reflection stays, so the mirror keeps its glow
+      // and the drifting sky behind shows through it softly. Toward the frame it returns to the painting over the last
+      // ~8 px, so the painted opening (not a perfect oval) never shaves the frame's inner gold rim.
+      const e = Math.sqrt(((x - MIRROR.cx) / MIRROR.rx) ** 2 + ((y - MIRROR.cy) / MIRROR.ry) ** 2);
+      const fade = Math.min(1, Math.max(0, (0.97 - e) / 0.05));
+      const inOval = fade > 0;
+      // Within the traced foliage, only the leaves stay: bright orange or pink is the painted sky between them.
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      const skyish = r > g * 1.28 && 0.3 * r + 0.59 * g + 0.11 * b > 95;
+      const foliage = FOLIAGE.some((f) => inside(x, y, f)) && !skyish;
+      // Along the bust's outline (up to 10 px past the traced line), pixels clearly in the colours of the old painted
+      // sunset hugging the face (much redder than the marble's warm shadows, or bluer) are cleared too, so no warm halo
+      // shows against the new sky. The marble, lit or shaded, is never touched.
+      const sunset = g < r * 0.71 || b > g * 1.02;
+      const glass = x < profileX(y) - 2 || (x < profileX(y) + 10 && sunset);
+      if (inOval && glass && !foliage && data[i + 3] > 0) mask[p] = Math.round(255 * CLEAR * fade * fade * (3 - 2 * fade));
+    }
+  const soft = await sharp(mask, { raw: { width: w, height: h, channels: 1 } }).blur(1.5).extractChannel(0).raw().toBuffer();
+  for (let p = 0; p < w * h; p++) data[p * 4 + 3] = Math.round(data[p * 4 + 3] * (1 - soft[p] / 255));
+}
+
+/** Removes pieces of a cut-out that stand more than `gap` px clear of its largest piece. */
+function dropFloaters(data: Buffer, w: number, h: number, gap: number) {
+  const label = new Int32Array(w * h), sizes = [0];
+  for (let p0 = 0; p0 < w * h; p0++) {
+    if (label[p0] || data[p0 * 4 + 3] < 128) continue;
+    const id = sizes.length; let n = 0; const stack = [p0]; label[p0] = id;
+    while (stack.length) {
+      const p = stack.pop()!; n++;
+      const x = p % w, y = (p - x) / w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1])
+        if (q >= 0 && !label[q] && data[q * 4 + 3] >= 128) { label[q] = id; stack.push(q); }
+    }
+    sizes.push(n);
+  }
+  const main = sizes.indexOf(Math.max(...sizes.slice(1)));
+  const notMain = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) notMain[p] = label[p] === main ? 0 : 255;
+  const nearMain = nearTransparent(notMain, w, h, gap); // within `gap` px of the main piece
+  const keep = new Set<number>([main]);
+  for (let p = 0; p < w * h; p++) if (label[p] && nearMain[p]) keep.add(label[p]);
+  for (let p = 0; p < w * h; p++) if (data[p * 4 + 3] && !keep.has(label[p]) && label[p]) data[p * 4 + 3] = 0;
+  // faint edge pixels left around a dropped piece
+  for (let p = 0; p < w * h; p++) if (!label[p] && data[p * 4 + 3] && !nearMain[p]) data[p * 4 + 3] = 0;
+}
 
 // [name, source, destination]
 const JOBS: [string, string, string][] = [
@@ -81,6 +164,9 @@ const JOBS: [string, string, string][] = [
   ["bank", "raw/foyer/layer-bank.png", `${OUT}/bank.webp`],
   ["midleft", "raw/foyer/layer-midleft.png", `${OUT}/midleft.webp`],
   ["midright", "raw/foyer/layer-midright.png", `${OUT}/midright.webp`],
+  // Closest to the camera: two small flower sprigs at the left and right edges, shown slightly out of focus.
+  ["nearleft", "raw/foyer/layer-nearleft.png", `${OUT}/nearleft.webp`],
+  ["nearright", "raw/foyer/layer-nearright.png", `${OUT}/nearright.webp`],
 ];
 for (const [name, source, dest] of JOBS) {
   const { data, info } = await sharp(source).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -142,16 +228,18 @@ for (const [name, source, dest] of JOBS) {
   }
   // Feather: soften the cut edge inward (never outward, which would bring back key-coloured pixels).
   // Fine hair gets the most, so curls fade into the sky instead of ending in a hard, jagged line.
-  const sigma = name === "cherub" ? 1.8 : 1.1;
+  const SMOOTH = new Set(["cherub", ...MATCH]); // the cherub and every flower layer get the clean, rounded cut
+  const sigma = SMOOTH.has(name) ? 1.8 : 1.1;
   const solid = Buffer.alloc(w * h);
   for (let p = 0; p < w * h; p++) solid[p] = data[p * 4 + 3];
-  if (name === "cherub") {
-    // Smooth hair contour: blur the cut-out shape and re-trace it with a soft threshold. Curls keep their
+  if (SMOOTH.has(name)) {
+    // Smooth contour: blur the cut-out shape and re-trace it with a soft threshold. Curls keep their
     // rounded outline, hair-thin wisps (which read as scratchy on the sky) fall away, and the edge has no
     // stair-steps. Applied to the hair and wings, easing out across the shoulders.
     const blurred = await sharp(solid, { raw: { width: w, height: h, channels: 1 } }).blur(2.6).extractChannel(0).raw().toBuffer();
     for (let p = 0; p < w * h; p++) {
-      const weight = 1 - ramp(p / w / h, 0.4, 0.5);
+      // The cherub: only its hair and wings (the top), easing out across the shoulders. Flowers: everywhere.
+      const weight = name === "cherub" ? 1 - ramp(p / w / h, 0.4, 0.5) : 1;
       if (weight <= 0) break;
       const contour = 255 * ramp(blurred[p] / 255, 0.42, 0.72);
       solid[p] = Math.min(solid[p], Math.round(255 - weight * (255 - contour)));
@@ -172,6 +260,11 @@ for (const [name, source, dest] of JOBS) {
       for (let c = 0; c < 3; c++) data[p * 4 + c] = out[c];
     }
   }
+  // The flower bank: a few blossom heads came out detached and floating in the sky; any fragment standing clear of
+  // the bank's body (more than 20 px away) is dropped. (The sprig layers keep theirs: loose blossoms belong there.)
+  if (name === "bank") dropFloaters(data, w, h, 20);
+  // After its colours were counted into the reference, so the flower layers still match the painting as it was.
+  if (name === "right") await clearGlass(data, w, h);
   await sharp(data, { raw: info }).trim({ threshold: 1 }).webp({ quality: 88, alphaQuality: 100 }).toFile(dest);
   const meta = await sharp(dest).metadata();
   console.log(name, `${meta.width}x${meta.height}`);

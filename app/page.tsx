@@ -16,7 +16,7 @@ import type { Exhibit } from "@/content/gallery";
 // The foyer is built from separate layers (generated on green, keyed by scripts/key-layers.ts),
 // so each element can move on its own over an empty sky.
 const LAYERS = "/foyer/layers";
-const V = "?v=5"; // bump when scripts/key-layers.ts regenerates the layers, so browsers drop cached copies
+const V = "?v=10"; // bump when scripts/key-layers.ts regenerates the layers, so browsers drop cached copies
 
 const props = (src: string, width: number, height: number) =>
   getImageProps({ alt: "", sizes: "100vw", loading: "eager", fetchPriority: "high", src, width, height }).props;
@@ -90,13 +90,13 @@ function CandleLight() {
         <span key={seed} className="absolute" style={{ left: `${x * 100}%`, top: `${y * 100}%` }}>
           {/* the light the flame throws on the wall around it */}
           <span className="absolute -translate-1/2" style={{ width: `${4.5 * size}vw`, height: `${4.5 * size}vw` }}>
-            <span data-halo className="block size-full rounded-full bg-[radial-gradient(circle,rgb(255_200_140/0.16),rgb(255_180_110/0.06)_45%,transparent_70%)] mix-blend-screen blur-[2px]" />
+            <span data-halo className="block size-full rounded-full bg-[radial-gradient(circle,rgb(255_200_140/0.16),rgb(255_180_110/0.06)_45%,transparent_70%)]" />
           </span>
           {/* the flame itself, anchored at its wick */}
           <span className="absolute -translate-x-1/2 -translate-y-[78%]" style={{ width: `${0.7 * size}vw`, height: `${1.9 * size}vw` }}>
             <span
               data-flame
-              className="block size-full origin-bottom rounded-[50%_50%_45%_45%/62%_62%_38%_38%] bg-[radial-gradient(ellipse_at_50%_72%,rgb(255_246_220/0.92),rgb(255_208_130/0.55)_40%,rgb(255_150_60/0)_74%)] mix-blend-screen blur-[0.5px]"
+              className="block size-full origin-bottom rounded-[50%_50%_45%_45%/62%_62%_38%_38%] bg-[radial-gradient(ellipse_at_50%_72%,rgb(255_246_220/0.92),rgb(255_208_130/0.55)_40%,rgb(255_150_60/0)_74%)]"
             />
           </span>
         </span>
@@ -107,15 +107,152 @@ function CandleLight() {
 
 function Hall() {
   const { srcSet, ...img } = HALL_ART.wide;
+  // Decoded in the background as the page settles: otherwise the browser stopped to decode this large painting the
+  // moment the round window first opened onto it, a visible pause mid-scroll.
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const t = setTimeout(() => el.decode().catch(() => {}), 1200);
+    return () => clearTimeout(t);
+  }, []);
   return (
     <>
       <picture className="absolute inset-0 block">
         <source media="(orientation: portrait)" srcSet={HALL_ART.tall.srcSet} />
         <source srcSet={srcSet} />
-        <img {...img} alt="" className="size-full object-cover" />
+        <img ref={ref} {...img} alt="" decoding="async" className="size-full object-cover" />
       </picture>
       <CandleLight />
     </>
+  );
+}
+
+// Margin around each pre-blurred copy, in source pixels (scripts/soft-layers.mjs, PAD).
+const SOFT_PAD = 48;
+/** A foyer layer that goes out of focus without the browser blurring it live (which dropped frames while scrolling):
+ *  a pre-blurred copy (scripts/soft-layers.mjs) fades in over it as `soft` goes from 0 to 1. `hazy` layers are never
+ *  fully sharp: a lightly softened copy (their colour grade baked in) stands in for the sharp one. Sized by the layer's
+ *  own proportions; the copies carry a transparent margin so their blur can spread past the cut edge. */
+function FocusLayer({ name, w, h, soft, hazy, still, className = "" }: { name: string; w: number; h: number; soft?: MotionValue<number>; hazy?: boolean; still?: boolean; className?: string }) {
+  // Never fully transparent: at a near-zero opacity Chrome still prepares each copy as the page loads, instead of
+  // stopping to do it the first time the copy is needed mid-scroll (that was the remaining hitch).
+  // The soft copy builds up over the sharp one, which stays solid underneath until the copy fully covers it, so the
+  // layer never turns see-through mid-fade (two half-faded images let the sky show through: a visible flicker).
+  const k = () => Math.min(1, Math.max(0, soft?.get() ?? 0));
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const base = useTransform(() => Math.max(0.002, 1 - smooth(0.7, 1, k())));
+  const blur = useTransform(() => Math.max(0.002, smooth(0, 0.7, k())));
+  const pad = { left: `${(-SOFT_PAD / w) * 100}%`, top: `${(-SOFT_PAD / h) * 100}%`, width: `${((w + 2 * SOFT_PAD) / w) * 100}%`, height: `${((h + 2 * SOFT_PAD) / h) * 100}%` };
+  const copy = "pointer-events-none absolute max-w-none select-none will-change-[opacity]";
+  const pad0 = { left: `${(-SOFT_PAD / w) * 100}%`, top: `${(-SOFT_PAD / h) * 100}%`, width: `${((w + 2 * SOFT_PAD) / w) * 100}%`, height: `${((h + 2 * SOFT_PAD) / h) * 100}%` };
+  // The background flowers: one steady, softly out-of-focus image (fading between two blurs on these three wide
+  // layers while they moved made Chrome drop frames).
+  if (still)
+    return (
+      <>
+        <span aria-hidden className={`block ${className}`} style={{ aspectRatio: `${w} / ${h}` }} />
+        <motion.img src={`${LAYERS}/${name}-still.webp${V}`} alt="" draggable={false} className="pointer-events-none absolute max-w-none select-none" style={pad0} />
+      </>
+    );
+  return (
+    <>
+      {hazy ? (
+        <span aria-hidden className={`block ${className}`} style={{ aspectRatio: `${w} / ${h}` }} />
+      ) : (
+        <motion.img src={`${LAYERS}/${name}.webp${V}`} alt="" width={w} height={h} draggable={false} className={`select-none will-change-[opacity] ${className}`} style={{ opacity: base }} />
+      )}
+      {hazy && <motion.img src={`${LAYERS}/${name}-soft.webp${V}`} alt="" draggable={false} className={copy} style={{ ...pad, opacity: base }} />}
+      <motion.img src={`${LAYERS}/${name}-blur.webp${V}`} alt="" draggable={false} className={copy} style={{ ...pad, opacity: blur }} />
+    </>
+  );
+}
+
+/** Sunlit motes of pollen and dust drifting in the warm light between the flowers and the camera: tiny, slow, each at
+ *  its own depth (the nearest larger, softer and faster), twinkling as they turn. Drawn on one canvas; paused while the
+ *  tab is hidden, and not drawn at all for visitors who prefer reduced motion. */
+function Motes() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const still = useReducedMotion();
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || still) return;
+    const ctx = c.getContext("2d")!;
+    const rand = (a: number, b: number) => a + Math.random() * (b - a);
+    const N = innerWidth < 700 ? 26 : 48;
+    const motes = Array.from({ length: N }, () => {
+      const d = Math.random(); // 0 far, 1 near
+      return { x: Math.random(), y: rand(0.15, 1), d, r: 0.6 + d * d * 2.6, vx: rand(-0.004, 0.006), vy: rand(-0.012, -0.004) * (0.5 + d), ph: rand(0, 6.3), tw: rand(0.6, 1.6) };
+    });
+    let raf = 0, last = performance.now(), w = 0, h = 0, dpr = 1;
+    const size = () => {
+      dpr = Math.min(2, devicePixelRatio || 1);
+      w = c.clientWidth;
+      h = c.clientHeight;
+      c.width = Math.round(w * dpr);
+      c.height = Math.round(h * dpr);
+    };
+    size();
+    addEventListener("resize", size);
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (document.hidden) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      // Motes add their light to each other within this canvas only (no blend with the scene: that made Chrome
+      // repaint the whole scene underneath every frame).
+      ctx.globalCompositeOperation = "lighter";
+      for (const m of motes) {
+        m.x += (m.vx + Math.sin((now / 1000) * 0.4 + m.ph) * 0.006) * dt;
+        m.y += m.vy * dt;
+        if (m.y < -0.05) {
+          m.y = 1.05;
+          m.x = Math.random();
+        }
+        if (m.x < -0.05) m.x = 1.05;
+        else if (m.x > 1.05) m.x = -0.05;
+        const a = (0.35 + 0.4 * (0.5 + 0.5 * Math.sin((now / 1000) * m.tw + m.ph))) * (0.55 + 0.45 * m.d);
+        const px = m.x * w, py = m.y * h, rad = m.r * (1 + m.d * 2.2);
+        const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.4);
+        g.addColorStop(0, `rgba(255,240,205,${a})`);
+        g.addColorStop(0.35, `rgba(255,214,150,${a * 0.55})`);
+        g.addColorStop(1, "rgba(255,200,130,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, rad * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      removeEventListener("resize", size);
+    };
+  }, [still]);
+  return <canvas ref={ref} aria-hidden className="pointer-events-none absolute inset-0 size-full" />;
+}
+
+/** The mirror's reflection: its glass is cut out of the right-hand cluster (scripts/key-layers.ts, MIRROR), and behind
+ *  it sits the scene's own sky, flipped as a reflection is and drifting with the same clouds, under a faint glassy
+ *  sheen. Placed in the cluster's image by fractions of it (621 × 1536; the glass oval centred at 256, 372). */
+function CloudMirror() {
+  const [W, H, cx, cy, rx, ry] = [621, 1536, 256, 372, 124, 232];
+  return (
+    <div
+      aria-hidden
+      className="absolute overflow-hidden rounded-[50%]"
+      style={{ left: `${((cx - rx) / W) * 100}%`, top: `${((cy - ry) / H) * 100}%`, width: `${((2 * rx) / W) * 100}%`, height: `${((2 * ry) / H) * 100}%` }}
+    >
+      <div className="absolute inset-y-0 -inset-x-[25%] -scale-x-100">
+        <div className="absolute inset-0 animate-[cloud-drift_40s_ease-in-out_infinite_alternate] bg-[url(/foyer/layers/sky.webp?v=7)] bg-[length:auto_170%] bg-[position:45%_8%] brightness-[1.02] motion-reduce:animate-none" />
+      </div>
+      <span className="absolute inset-0 bg-[radial-gradient(ellipse_70%_45%_at_32%_24%,rgb(255_250_240/0.16),transparent_70%),linear-gradient(to_bottom,rgb(30_22_40/0.06),rgb(30_22_40/0.22))]" />
+    </div>
   );
 }
 
@@ -404,11 +541,25 @@ export default function Home() {
   const layerScale = useRange(ps, [0.02, 0.3], [1, 1.6]);
   const skyScale = useRange(ps, [0, 0.6], [1, 1.1]);
   const frontBlurPx = useRange(ps, [0.04, 0.3], [0, 10]);
-  const midBlurPx = useRange(ps, [0.1, 0.48], [0, 4]);
-  const frontBlur = useTransform(() => (frontBlurPx.get() > 0.05 ? `blur(${frontBlurPx.get()}px)` : "none"));
-  const midBlur = useTransform(() => (midBlurPx.get() > 0.05 ? `blur(${midBlurPx.get()}px)` : "none"));
+  // How far out of focus each group is (0 sharp, 1 fully soft): the page fades to a pre-blurred copy (FocusLayer)
+  // rather than blurring these large layers live, which dropped frames while scrolling.
+  const frontSoft = useTransform(() => frontBlurPx.get() / 10);
+  // The background flowers: lightly soft at rest, softening further as they drift past (as before).
+  // Nearest of all: two small flower sprigs at the screen's edges, just out of focus as things this close to a
+  // camera are, and the first to leave (fastest, growing and blurring further as they pass).
+  const nearLeftX = useRange(ps, [0, 0.22], ["0%", "-140%"]);
+  const nearRightX = useRange(ps, [0, 0.22], ["0%", "140%"]);
+  const nearScale = useRange(ps, [0, 0.22], [1, 1.35]);
+  const nearBlurPx = useRange(ps, [0, 0.22], [3, 12]);
+  const nearSoft = useTransform(() => (nearBlurPx.get() - 3) / 9);
   const skyDim = useRange(ps, [0, 0.25, 0.55], [0, 0.55, 0.92]);
   const foyerOpacity = useRange(ps, [0.6, 0.68], [1, 0]);
+  // Each group is hidden once it has left the screen (and the whole first screen once it has faded), so the graphics
+  // card isn't holding artwork nobody can see.
+  const foyerVis = useTransform(() => (ps.get() < 0.69 ? "visible" : "hidden"));
+  const midVis = useTransform(() => (ps.get() < 0.5 ? "visible" : "hidden"));
+  const sideVis = useTransform(() => (ps.get() < 0.32 ? "visible" : "hidden"));
+  const nearVis = useTransform(() => (ps.get() < 0.24 ? "visible" : "hidden"));
 
   // Each layer drifts against the pointer by its depth, so the foyer reads as a deep, layered scene.
   const mx = useSpring(0, { stiffness: 40, damping: 20 });
@@ -418,6 +569,7 @@ export default function Home() {
   const midDrift = useTransform(drift(1));
   const sideDrift = useTransform(drift(1.4));
   const frontDrift = useTransform(drift(2.2));
+  const nearDrift = useTransform(drift(3.2));
   useEffect(() => {
     if (reduce) return;
     const move = (e: PointerEvent) => {
@@ -432,13 +584,30 @@ export default function Home() {
   const hallScale = useRange(ps, [0.12, 0.7], [1.2, 1]);
   const radius = useTransform(() => {
     const v = ps.get(), { r, max } = live.current, rim = r * hallScale.get();
-    if (v <= 0.12) return 0;
+    // Never fully closed: a single pixel of the hall is drawn from the start (hidden under the dust's spark), so the
+    // graphics card has the painting ready before the window opens, instead of stopping to upload it mid-scroll.
+    if (v <= 0.12) return 1;
     if (v < 0.35) return rim * ease((v - 0.12) / 0.23);
     if (v < 0.45) return rim;
     if (v < 0.66) return rim + (max - rim) * ease((v - 0.45) / 0.21);
     return max + 4;
   });
-  const clipPath = useTransform(() => `circle(${radius.get()}px at ${live.current.x}px ${live.current.y}px)`);
+  // The window is a circle scaled on the graphics card (not an animated clip-path, which made Chrome re-draw the
+  // whole hall every frame and show black patches when it fell behind). The circle is always the full size that
+  // covers the screen, scaled down to the window's radius; the hall inside is scaled back up by the same amount.
+  const portalR = () => live.current.max + 4;
+  const portalBox = useTransform(() => {
+    const { x, y } = live.current, R = portalR();
+    return { left: x - R, top: y - R, size: 2 * R };
+  });
+  const portalLeft = useTransform(() => portalBox.get().left);
+  const portalTop = useTransform(() => portalBox.get().top);
+  const portalSize = useTransform(() => portalBox.get().size);
+  const portalScale = useTransform(() => Math.max(1, radius.get()) / portalR());
+  const portalUnscale = useTransform(() => portalR() / Math.max(1, radius.get()));
+  const portalInnerLeft = useTransform(() => -portalBox.get().left);
+  const portalInnerTop = useTransform(() => -portalBox.get().top);
+  const portalOrigin = useTransform(() => `${live.current.x}px ${live.current.y}px`);
   const dustCenter = useCallback(() => live.current, []);
   const hallOpacity = useTransform(() => 1 - es.get());
   // The welcome's own cue: appears once the welcome has settled, leaves as the first wing arrives.
@@ -453,42 +622,64 @@ export default function Home() {
 
         <div className="sticky top-0 isolate h-dvh overflow-hidden">
           {/* ---- Foyer, in layers ---- */}
-          <motion.div aria-hidden className="absolute inset-0" style={{ opacity: foyerOpacity }} initial={{ scale: 1.08 }} animate={{ scale: 1 }} transition={{ duration: 2.4, ease: [0.2, 0.7, 0.2, 1] }}>
-            <motion.div className="absolute -inset-[3%]" style={{ transform: skyDrift }}>
-              <motion.div className="absolute inset-0" style={{ scale: skyScale }}>
-                <Image src={`${LAYERS}/sky.webp${V}`} alt="" fill unoptimized preload className="object-cover object-[50%_40%]" />
-                <motion.div className="absolute inset-0 bg-ink" style={{ opacity: skyDim }} />
+          <motion.div aria-hidden className="absolute inset-0" style={{ opacity: foyerOpacity, visibility: foyerVis }} initial={{ scale: 1.08 }} animate={{ scale: 1 }} transition={{ duration: 2.4, ease: [0.2, 0.7, 0.2, 1] }}>
+            <motion.div className="absolute -inset-[3%] will-change-transform" style={{ transform: skyDrift }}>
+              <motion.div className="absolute inset-0 will-change-transform" style={{ scale: skyScale }}>
+                <Image src={`${LAYERS}/sky.webp${V}`} alt="" fill unoptimized preload className="scale-[1.07] object-cover object-[50%_40%] brightness-[1.08]" />
+                {/* The clouds drift: a copy of the sky's clouds (sky-clouds.webp, faded out above the hills and sea in the image
+                    itself, scripts/soft-layers.mjs), moves slowly from side to side,
+                    so the sky is alive while the horizon stays put. (The mirror shows the same drift: CloudMirror.) */}
+                <div aria-hidden className="absolute inset-0 will-change-transform animate-[cloud-drift_40s_ease-in-out_infinite_alternate] motion-reduce:animate-none">
+                  <Image src={`${LAYERS}/sky-clouds.webp${V}`} alt="" fill unoptimized className="scale-[1.07] object-cover object-[50%_40%] brightness-[1.08]" />
+                </div>
+                <motion.div className="absolute inset-0 bg-ink will-change-[opacity]" style={{ opacity: skyDim }} />
               </motion.div>
             </motion.div>
 
             {/* Middle depth, between the sky and the pieces in front: a low flower bank and a flower cascade either side. At
                 rest they sit mostly behind the front pieces (their cut edges past the screen's edge); as those leave, these
                 are revealed and follow more slowly. */}
-            <motion.div className="absolute inset-0" style={{ transform: midDrift }}>
-              <motion.div className="absolute -bottom-[14dvh] -left-[4vw] w-[108vw] origin-bottom portrait:-bottom-[4dvh] portrait:-left-[40vw] portrait:w-[180vw]" style={{ y: bankY, scale: midScale, filter: midBlur }}>
-                <Image src={`${LAYERS}/bank.webp${V}`} alt="" width={1536} height={634} unoptimized className="h-auto w-full" />
+            <motion.div className="absolute inset-0 will-change-transform" style={{ transform: midDrift, visibility: midVis }}>
+              <motion.div className="absolute will-change-transform -bottom-[14dvh] -left-[4vw] w-[108vw] origin-bottom portrait:-bottom-[4dvh] portrait:-left-[40vw] portrait:w-[180vw]" style={{ y: bankY, scale: midScale }}>
+                <FocusLayer name="bank" w={1536} h={604} still className="h-auto w-full" />
               </motion.div>
-              <motion.div className="absolute -bottom-[3dvh] -left-[4vw] h-[min(100dvh,170vw)] origin-bottom-left portrait:-left-[6vw] portrait:h-[52dvh]" style={{ x: midLeftX, rotate: midLeftRotate, scale: midScale, filter: midBlur }}>
-                <Image src={`${LAYERS}/midleft.webp${V}`} alt="" width={572} height={1521} unoptimized className="h-full w-auto max-w-none" />
+              <motion.div className="absolute will-change-transform -bottom-[3dvh] -left-[4vw] h-[min(100dvh,170vw)] origin-bottom-left portrait:-left-[6vw] portrait:h-[52dvh]" style={{ x: midLeftX, rotate: midLeftRotate, scale: midScale }}>
+                <FocusLayer name="midleft" w={570} h={1521} still className="h-full w-auto max-w-none" />
               </motion.div>
-              <motion.div className="absolute -right-[4vw] -bottom-[3dvh] h-[min(100dvh,170vw)] origin-bottom-right portrait:-right-[6vw] portrait:h-[52dvh]" style={{ x: midRightX, rotate: midRightRotate, scale: midScale, filter: midBlur }}>
-                <Image src={`${LAYERS}/midright.webp${V}`} alt="" width={614} height={1534} unoptimized className="h-full w-auto max-w-none" />
-              </motion.div>
-            </motion.div>
-
-            {/* Layers bleed past the screen edges further than the pointer drift can move them, so their cut edges never show. */}
-            <motion.div className="absolute inset-0" style={{ transform: sideDrift }}>
-              <motion.div className="absolute -bottom-[4dvh] -left-[4vw] h-[min(108dvh,180vw)] origin-bottom-left portrait:h-[62dvh] portrait:-translate-x-[22%]" style={{ x: leftX, rotate: leftRotate, scale: layerScale, filter: frontBlur }}>
-                <Image src={`${LAYERS}/left.webp${V}`} alt="" width={864} height={1536} unoptimized className="h-full w-auto max-w-none" />
-              </motion.div>
-              <motion.div className="absolute -right-[4vw] -bottom-[4dvh] h-[min(108dvh,240vw)] origin-bottom-right portrait:h-[62dvh] portrait:translate-x-[18%]" style={{ x: rightX, rotate: rightRotate, scale: layerScale, filter: frontBlur }}>
-                <Image src={`${LAYERS}/right.webp${V}`} alt="" width={621} height={1536} unoptimized className="h-full w-auto max-w-none" />
+              <motion.div className="absolute will-change-transform -right-[4vw] -bottom-[3dvh] h-[min(100dvh,170vw)] origin-bottom-right portrait:-right-[6vw] portrait:h-[52dvh]" style={{ x: midRightX, rotate: midRightRotate, scale: midScale }}>
+                <FocusLayer name="midright" w={614} h={1531} still className="h-full w-auto max-w-none" />
               </motion.div>
             </motion.div>
 
-            <motion.div className="absolute inset-0" style={{ transform: frontDrift }}>
-              <motion.div className="absolute -bottom-[5dvh] left-1/2 w-[min(62vw,110dvh)] -translate-x-1/2 origin-bottom portrait:w-[min(170vw,120dvh)]" style={{ y: cherubY, scale: layerScale, filter: frontBlur }}>
-                <Image src={`${LAYERS}/cherub.webp${V}`} alt="" width={1454} height={694} unoptimized className="h-auto w-full" />
+            {/* Layers bleed past the screen edges further than the pointer drift can move them, so their cut edges never show.
+                Growing layers are marked will-change-transform: the browser keeps the image it drew rather than redrawing
+                it ever larger as it grows (1.6 times larger is 2.5 times the graphics memory). */}
+            <motion.div className="absolute inset-0 will-change-transform" style={{ transform: sideDrift, visibility: sideVis }}>
+              <motion.div className="absolute will-change-transform -bottom-[4dvh] -left-[4vw] h-[min(108dvh,180vw)] origin-bottom-left portrait:h-[62dvh] portrait:-translate-x-[22%]" style={{ x: leftX, rotate: leftRotate, scale: layerScale }}>
+                <FocusLayer name="left" w={662} h={1536} soft={frontSoft} className="h-full w-auto max-w-none" />
+              </motion.div>
+              <motion.div className="absolute will-change-transform -right-[4vw] -bottom-[4dvh] h-[min(108dvh,240vw)] origin-bottom-right portrait:h-[62dvh] portrait:translate-x-[18%]" style={{ x: rightX, rotate: rightRotate, scale: layerScale }}>
+                <CloudMirror />
+                <FocusLayer name="right" w={621} h={1536} soft={frontSoft} className="relative h-full w-auto max-w-none" />
+              </motion.div>
+            </motion.div>
+
+            <motion.div className="absolute inset-0 will-change-transform" style={{ transform: frontDrift, visibility: sideVis }}>
+              <motion.div className="absolute will-change-transform -bottom-[5dvh] left-1/2 w-[min(62vw,110dvh)] -translate-x-1/2 origin-bottom portrait:w-[min(170vw,120dvh)]" style={{ y: cherubY, scale: layerScale }}>
+                <FocusLayer name="cherub" w={1454} h={694} soft={frontSoft} className="h-auto w-full" />
+              </motion.div>
+            </motion.div>
+
+            {/* Sunlit motes drifting between the flowers and the camera. */}
+            <Motes />
+
+            {/* Nearest the camera: small flower sprigs at the left and right edges, softly out of focus. */}
+            <motion.div className="pointer-events-none absolute inset-0 will-change-transform" style={{ transform: nearDrift, visibility: nearVis }}>
+              <motion.div className="absolute will-change-transform -bottom-[3dvh] -left-[3vw] h-[min(67dvh,123vw)] origin-bottom-left portrait:h-[38dvh]" style={{ x: nearLeftX, scale: nearScale }}>
+                <FocusLayer name="nearleft" w={514} h={1016} soft={nearSoft} hazy className="h-full w-auto max-w-none" />
+              </motion.div>
+              <motion.div className="absolute will-change-transform -right-[3vw] -bottom-[3dvh] h-[min(67dvh,123vw)] origin-bottom-right portrait:h-[38dvh]" style={{ x: nearRightX, scale: nearScale }}>
+                <FocusLayer name="nearright" w={554} h={1041} soft={nearSoft} hazy className="h-full w-auto max-w-none" />
               </motion.div>
             </motion.div>
 
@@ -501,7 +692,7 @@ export default function Home() {
 
           {/* The title sits in the open sky above the cherub. */}
           <motion.div
-            className="text-glow pointer-events-none absolute inset-x-0 top-0 flex h-[46dvh] flex-col items-center justify-center pt-[clamp(48px,9dvh,104px)] text-center squat:h-[54dvh] squat:pt-[40px]"
+            className="will-change-transform text-glow pointer-events-none absolute inset-x-0 top-0 flex h-[46dvh] flex-col items-center justify-center pt-[clamp(48px,9dvh,104px)] text-center squat:h-[54dvh] squat:pt-[40px]"
             style={{ opacity: titleOpacity, y: titleY }}
           >
             <motion.h1
@@ -512,7 +703,7 @@ export default function Home() {
               // Figma "final type" frame, where CANVAS is 88.9px on a 1440×900 screen; it grows and shrinks with the screen.
               className="flex flex-col items-center font-display text-[clamp(2.5rem,min(11.27vw,9.87dvh),7.95rem)] leading-none text-parchment uppercase squat:flex-row squat:items-baseline squat:gap-[0.25em] squat:text-[8dvh]"
             >
-              <span className="mb-[0.237em] pl-[0.28em] text-[0.2138em] leading-[1.5] font-bold tracking-[0.28em] opacity-85 squat:mb-0 squat:pl-0 squat:text-[0.45em]">The</span>
+              <span className="mb-[-0.04em] pl-[0.28em] text-[0.2138em] leading-[1.5] font-bold tracking-[0.28em] opacity-85 squat:mb-0 squat:pl-0 squat:text-[0.45em]">The</span>
               {/* The script just kisses the top of CANVAS so the two read as one lockup without the letters colliding. */}
               <span className="relative z-10 -mb-[0.415em] font-script leading-[1.1] tracking-normal normal-case squat:mb-0 squat:text-[1.3em]">
                 Living
@@ -548,10 +739,11 @@ export default function Home() {
             <span className="text-[clamp(10.5px,0.85vw,12.5px)] font-medium tracking-[0.24em] text-parchment squat:hidden">Best experienced with sound on</span>
           </motion.button>
 
-          {/* On the welcome, the next step is not obvious: the same cue as the foyer's, inviting one more scroll. */}
+          {/* On the welcome, the next step is not obvious: the same cue as the foyer's, inviting one more scroll. The hall's
+              bright window sits behind it here, so it rests on a soft pool of shadow (no edges) to stay readable. */}
           <motion.div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-[max(env(safe-area-inset-bottom),2.5dvh)] z-10 mx-auto flex w-max flex-col items-center gap-2 font-display text-[clamp(14px,1.15vw,17px)] font-semibold tracking-[0.3em] text-parchment uppercase [text-shadow:0_1px_8px_rgb(10_6_4/0.75),0_0_22px_rgb(10_6_4/0.85),0_0_48px_rgb(10_6_4/0.7)]"
+            className="pointer-events-none absolute inset-x-0 bottom-[max(env(safe-area-inset-bottom),2.5dvh)] z-10 mx-auto flex w-max flex-col items-center gap-2 bg-[radial-gradient(ellipse_closest-side,rgb(14_8_4/0.7),rgb(14_8_4/0.42)_55%,transparent)] px-14 py-4 font-display text-[clamp(14px,1.15vw,17px)] font-semibold tracking-[0.3em] text-parchment uppercase [text-shadow:0_1px_8px_rgb(10_6_4/0.75),0_0_22px_rgb(10_6_4/0.85),0_0_48px_rgb(10_6_4/0.7)]"
             style={{ opacity: welcomeCue }}
           >
             Scroll to step inside
@@ -559,11 +751,26 @@ export default function Home() {
           </motion.div>
 
           {/* ---- Gallery, seen through the portal (it dissolves forward as the wings arrive) ---- */}
-          <motion.div className="absolute inset-0" style={{ clipPath, opacity: hallOpacity, scale: hallLeave }}>
-            <motion.div className="absolute inset-0" style={{ scale: hallScale, transformOrigin: geo ? `${geo.x}px ${geo.y}px` : "50% 42%" }}>
-              <Hall />
+          <motion.div className="absolute inset-0 will-change-transform" style={{ opacity: hallOpacity, scale: hallLeave }}>
+            <motion.div
+              className="absolute overflow-hidden rounded-full will-change-transform"
+              style={{ left: portalLeft, top: portalTop, width: portalSize, height: portalSize, scale: portalScale }}
+            >
+              <motion.div
+                className="absolute h-dvh w-screen will-change-transform"
+                style={{ left: portalInnerLeft, top: portalInnerTop, scale: portalUnscale, transformOrigin: portalOrigin }}
+              >
+                <motion.div className="absolute inset-0 will-change-transform" style={{ scale: hallScale, transformOrigin: geo ? `${geo.x}px ${geo.y}px` : "50% 42%" }}>
+                  <Hall />
+                </motion.div>
+                {geo && <Welcome p={ps} geo={geo} />}
+              </motion.div>
             </motion.div>
-            {geo && <Welcome p={ps} geo={geo} />}
+          </motion.div>
+          {/* The hall, drawn once at a near-zero opacity from the start (outside the window's clip), so Chrome has its
+              painting ready before the window first opens, rather than preparing it mid-scroll. */}
+          <motion.div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.002] will-change-[opacity]" style={{ visibility: foyerVis }}>
+            <Hall />
           </motion.div>
           <PortalDust radius={radius} center={dustCenter} />
 
