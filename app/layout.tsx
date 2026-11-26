@@ -1,6 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Cinzel, EB_Garamond, Geist, Pinyon_Script, Playfair_Display_SC } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
+
+// Google Analytics (property "Afifa's gallery", stream "The Living Canvas"). Loaded once the page is idle so it never
+// competes with the opening scene; room changes are counted by GA's own history tracking.
+const GA_ID = "G-JDN9KFWQPV";
 
 const sans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 // Classical Roman capitals paired with a copperplate script, like an engraved invitation.
@@ -26,7 +31,13 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${sans.variable} ${display.variable} ${script.variable} ${serif.variable} ${caps.variable} antialiased`}>
-      <body className="font-sans">{children}</body>
+      <body className="font-sans">
+        {children}
+        <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="lazyOnload" />
+        <Script id="ga" strategy="lazyOnload">
+          {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config","${GA_ID}");`}
+        </Script>
+      </body>
     </html>
   );
 }
