@@ -41,6 +41,7 @@ function predecode(url: string): Promise<unknown> {
 }
 // Resolves the browser's view transition once the next room is on the page (see walkTo).
 let slideReady: (() => void) | null = null;
+const wall = (period: string) => `/rooms/exhibit-${period}.webp`; // a wing's exhibit-room walls
 const WALK = { out: 0.42, in: 0.42, x: 4 }; // the fallback glide: seconds out, seconds in, how far (vw)
 
 export default function ExhibitRoom({
@@ -75,7 +76,8 @@ export default function ExhibitRoom({
     if (slideReady) {
       const done = slideReady;
       slideReady = null;
-      Promise.all([predecode(`/exhibits/${exhibit.slug}/base.webp`), new Promise((ok) => setTimeout(ok, 30))]).then(done);
+      // (And its wing's wall: moving into another wing, the room would otherwise slide in on black while it loads.)
+      Promise.all([predecode(`/exhibits/${exhibit.slug}/base.webp`), predecode(wall(exhibit.period)), new Promise((ok) => setTimeout(ok, 30))]).then(done);
     }
     if (t) {
       p.set(t.dir);
@@ -136,6 +138,8 @@ export default function ExhibitRoom({
   // The rooms either side are fetched ahead, so the arrows never open onto an empty frame.
   for (const s of [prev, next])
     for (const f of ["base", "depth"]) preload(`/exhibits/${s}/${f}.webp`, { as: "image", fetchPriority: "low" });
+  // All four wings' walls too (small): the arrows into the next wing, or back, never open onto a black room.
+  for (const w of periods) preload(wall(w.id), { as: "image", fetchPriority: "low" });
   preload("/frames/loupe-rail.webp", { as: "image" }); // the magnifying glass's brass rim, ready before it's taken out
   // The room's voices download while the visitor looks, so a figure speaks the moment it's clicked.
   useEffect(() => warm(exhibit.hotspots.map((h) => `/exhibits/${exhibit.slug}/vo/${h.id}.mp3`)), [exhibit]);
@@ -447,10 +451,11 @@ export default function ExhibitRoom({
       <motion.div className="absolute inset-0" style={{ scale: roomScale }}>
         <div className="absolute top-1/2 left-1/2 aspect-video w-[max(118vw,177.78dvh)] -translate-1/2">
           <Image
-            src={`/rooms/exhibit-${exhibit.period}.webp`}
+            src={wall(exhibit.period)}
             alt=""
             fill
             priority
+            unoptimized // the same file everywhere, so the copy fetched ahead (above) is the one shown
             sizes="118vw"
             className="object-cover"
           />

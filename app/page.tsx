@@ -155,7 +155,9 @@ function FocusLayer({ name, w, h, soft, hazy, still, className = "" }: { name: s
     return (
       <>
         <span aria-hidden className={`block ${className}`} style={{ aspectRatio: `${w} / ${h}` }} />
-        <motion.img src={`${LAYERS}/${name}-still.webp${V}`} alt="" draggable={false} className="pointer-events-none absolute max-w-none select-none" style={pad0} />
+        {/* Its own layer: the browser can hand the decoded picture to the graphics card whole, instead of painting it
+            in tiles that could lag a frame behind as it grows (a faint flicker in the flowers while scrolling). */}
+        <motion.img src={`${LAYERS}/${name}-still.webp${V}`} alt="" draggable={false} decoding="sync" className="pointer-events-none absolute max-w-none select-none will-change-transform" style={pad0} />
       </>
     );
   return (
@@ -182,10 +184,10 @@ function Motes() {
     if (!c || still) return;
     const ctx = c.getContext("2d")!;
     const rand = (a: number, b: number) => a + Math.random() * (b - a);
-    const N = innerWidth < 700 ? 26 : 48;
+    const N = innerWidth < 700 ? 44 : 80;
     const motes = Array.from({ length: N }, () => {
       const d = Math.random(); // 0 far, 1 near
-      return { x: Math.random(), y: rand(0.15, 1), d, r: 0.6 + d * d * 2.6, vx: rand(-0.004, 0.006), vy: rand(-0.012, -0.004) * (0.5 + d), ph: rand(0, 6.3), tw: rand(0.6, 1.6) };
+      return { x: Math.random(), y: rand(0.15, 1), d, r: 0.9 + d * d * 3, vx: rand(-0.004, 0.006), vy: rand(-0.012, -0.004) * (0.5 + d), ph: rand(0, 6.3), tw: rand(0.6, 1.6) };
     });
     let raf = 0, last = performance.now(), w = 0, h = 0, dpr = 1;
     const size = () => {
@@ -216,10 +218,10 @@ function Motes() {
         }
         if (m.x < -0.05) m.x = 1.05;
         else if (m.x > 1.05) m.x = -0.05;
-        const a = (0.35 + 0.4 * (0.5 + 0.5 * Math.sin((now / 1000) * m.tw + m.ph))) * (0.55 + 0.45 * m.d);
+        const a = (0.55 + 0.45 * (0.5 + 0.5 * Math.sin((now / 1000) * m.tw + m.ph))) * (0.7 + 0.3 * m.d);
         const px = m.x * w, py = m.y * h, rad = m.r * (1 + m.d * 2.2);
         const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.4);
-        g.addColorStop(0, `rgba(255,240,205,${a})`);
+        g.addColorStop(0, `rgba(255,248,228,${a})`);
         g.addColorStop(0.35, `rgba(255,214,150,${a * 0.55})`);
         g.addColorStop(1, "rgba(255,200,130,0)");
         ctx.fillStyle = g;
@@ -249,7 +251,7 @@ function CloudMirror() {
       style={{ left: `${((cx - rx) / W) * 100}%`, top: `${((cy - ry) / H) * 100}%`, width: `${((2 * rx) / W) * 100}%`, height: `${((2 * ry) / H) * 100}%` }}
     >
       <div className="absolute inset-y-0 -inset-x-[25%] -scale-x-100">
-        <div className="absolute inset-0 animate-[cloud-drift_40s_ease-in-out_infinite_alternate] bg-[url(/foyer/layers/sky.webp?v=7)] bg-[length:auto_170%] bg-[position:45%_8%] brightness-[1.02] motion-reduce:animate-none" />
+        <div className="absolute inset-0 animate-[cloud-drift_36s_ease-in-out_infinite_alternate] bg-[url(/foyer/layers/sky.webp?v=7)] bg-[length:auto_170%] bg-[position:45%_8%] brightness-[1.02] motion-reduce:animate-none" />
       </div>
       <span className="absolute inset-0 bg-[radial-gradient(ellipse_70%_45%_at_32%_24%,rgb(255_250_240/0.16),transparent_70%),linear-gradient(to_bottom,rgb(30_22_40/0.06),rgb(30_22_40/0.22))]" />
     </div>
@@ -625,12 +627,12 @@ export default function Home() {
           <motion.div aria-hidden className="absolute inset-0" style={{ opacity: foyerOpacity, visibility: foyerVis }} initial={{ scale: 1.08 }} animate={{ scale: 1 }} transition={{ duration: 2.4, ease: [0.2, 0.7, 0.2, 1] }}>
             <motion.div className="absolute -inset-[3%] will-change-transform" style={{ transform: skyDrift }}>
               <motion.div className="absolute inset-0 will-change-transform" style={{ scale: skyScale }}>
-                <Image src={`${LAYERS}/sky.webp${V}`} alt="" fill unoptimized preload className="scale-[1.07] object-cover object-[50%_40%] brightness-[1.08]" />
+                <Image src={`${LAYERS}/sky.webp${V}`} alt="" fill unoptimized preload className="scale-[1.1] object-cover object-[50%_40%] brightness-[1.08]" />
                 {/* The clouds drift: a copy of the sky's clouds (sky-clouds.webp, faded out above the hills and sea in the image
                     itself, scripts/soft-layers.mjs), moves slowly from side to side,
                     so the sky is alive while the horizon stays put. (The mirror shows the same drift: CloudMirror.) */}
-                <div aria-hidden className="absolute inset-0 will-change-transform animate-[cloud-drift_40s_ease-in-out_infinite_alternate] motion-reduce:animate-none">
-                  <Image src={`${LAYERS}/sky-clouds.webp${V}`} alt="" fill unoptimized className="scale-[1.07] object-cover object-[50%_40%] brightness-[1.08]" />
+                <div aria-hidden className="absolute inset-0 will-change-transform animate-[cloud-drift_36s_ease-in-out_infinite_alternate] motion-reduce:animate-none">
+                  <Image src={`${LAYERS}/sky-clouds.webp${V}`} alt="" fill unoptimized className="scale-[1.1] object-cover object-[50%_40%] brightness-[1.08]" />
                 </div>
                 <motion.div className="absolute inset-0 bg-ink will-change-[opacity]" style={{ opacity: skyDim }} />
               </motion.div>
